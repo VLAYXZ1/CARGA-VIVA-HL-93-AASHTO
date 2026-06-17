@@ -1,0 +1,2086 @@
+﻿<!DOCTYPE html>
+<html lang="es" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Carga Viva HL-93 - Análisis de Vigas | UAGRM</title>
+    
+    <!-- Tailwind CSS Play CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Outfit', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#f0fdf4',
+                            100: '#dcfce7',
+                            500: '#10b981',
+                            600: '#059669',
+                            700: '#047857',
+                            800: '#065f46',
+                            900: '#064e3b',
+                            950: '#022c22',
+                        },
+                        shear: {
+                            500: '#0ea5e9',
+                            600: '#0284c7',
+                            700: '#0369a1',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- Google Fonts: Outfit & Fira Code -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- React & ReactDOM (Production UMD) -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    
+    <!-- Babel Standalone for JSX compilation on the fly -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Chart.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        body {
+            font-family: 'Outfit', sans-serif;
+            background-color: #0b1329;
+            background-image: 
+                radial-gradient(at 0% 0%, hsla(253,16%,7%,1) 0, transparent 50%), 
+                radial-gradient(at 50% 0%, hsla(225,39%,30%,0.2) 0, transparent 50%), 
+                radial-gradient(at 100% 0%, hsla(142,70%,45%,0.05) 0, transparent 50%);
+        }
+        /* Custom scrollbar for beautiful UI */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #475569;
+        }
+        
+        /* Media queries for printing/exporting PDF */
+        @media print {
+            body {
+                background: #ffffff !important;
+                background-image: none !important;
+                color: #000000 !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            .print-only {
+                display: block !important;
+            }
+            /* Make canvases and SVGs print crisp and clear on white paper */
+            canvas, svg {
+                filter: invert(0.9) contrast(1.2) !important;
+            }
+            .page-break {
+                page-break-before: always !important;
+                break-before: page !important;
+            }
+            .print-card {
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+            }
+        }
+        @media screen {
+            .print-only {
+                display: none !important;
+            }
+        }
+    </style>
+</head>
+<body class="h-full text-slate-200">
+    <div id="root" class="h-full"></div>
+
+    <!-- React Application Code -->
+    <script>
+        Babel.registerPreset("custom-react", {
+            presets: [
+                [Babel.availablePresets["react"], { runtime: "classic" }],
+                [Babel.availablePresets["env"]]
+            ]
+        });
+    </script>
+    <script type="text/babel" data-presets="custom-react">
+        const { useState, useEffect, useRef, useMemo } = React;
+
+        // Configuration of unit systems based on AASHTO LRFD specifications
+        const UNIT_SYSTEMS = {
+            english: {
+                id: 'english',
+                name: 'Sistema Inglés (Kips, ft)',
+                len: 'ft',
+                force: 'Kips',
+                moment: 'K-ft',
+                shear: 'Kips',
+                distLoad: 'Kips/ft',
+                defL: 60,
+                defY1: 30,
+                defY2: 15,
+                truckP: [8, 32, 32],      // Axle 1 (Front), Axle 2 (Middle), Axle 3 (Rear) [kips]
+                truckD: [14, 14],          // Spacings: Axle 1 to 2, Axle 2 to 3 [ft]
+                tandemP: [25, 25],         // Axle 1, Axle 2 [kips]
+                tandemD: [4],              // Spacing: Axle 1 to 2 [ft]
+                laneW: 0.64,               // Design lane load [kips/ft]
+                barreOffsetTruck: 2.333,   // 4.667 ft / 2 = 2.333 ft (offset of middle axle from center)
+                barreOffsetTandem: 1.0,    // 4 ft / 4 = 1.0 ft (offset of one axle from center)
+            },
+            si: {
+                id: 'si',
+                name: 'Sistema Internacional (kN, m)',
+                len: 'm',
+                force: 'kN',
+                moment: 'kN-m',
+                shear: 'kN',
+                distLoad: 'kN/m',
+                defL: 20,
+                defY1: 10,
+                defY2: 5,
+                truckP: [35, 145, 145],    // Axle 1, Axle 2, Axle 3 [kN]
+                truckD: [4.3, 4.3],        // Spacings [m]
+                tandemP: [110, 110],       // Axle 1, Axle 2 [kN]
+                tandemD: [1.2],            // Spacing [m]
+                laneW: 9.3,                // Design lane load [kN/m]
+                barreOffsetTruck: 0.71,    // 1.42 m / 2 = 0.71 m (approximate offset of middle axle from center)
+                barreOffsetTandem: 0.3,    // 1.2 m / 4 = 0.3 m (offset of one axle from center)
+            },
+            metric: {
+                id: 'metric',
+                name: 'Métrico (Ton, m)',
+                len: 'm',
+                force: 'Ton',
+                moment: 'Ton-m',
+                shear: 'Ton',
+                distLoad: 'Ton/m',
+                defL: 20,
+                defY1: 10,
+                defY2: 5,
+                truckP: [3.6, 14.8, 14.8], // Axle 1, Axle 2, Axle 3 [Ton]
+                truckD: [4.3, 4.3],        // Spacings [m]
+                tandemP: [11.2, 11.2],     // Axle 1, Axle 2 [Ton]
+                tandemD: [1.2],            // Spacing [m]
+                laneW: 0.953,              // Design lane load [Ton/m] (exactly 0.953)
+                barreOffsetTruck: 0.71,    // Offset of middle axle from center [m]
+                barreOffsetTandem: 0.3,    // Offset of one axle from center [m]
+            }
+        };
+
+        // Influence Line mathematical helpers (defined globally to avoid hoisting issues)
+        const getMomentILValue = (x, secY1, L) => {
+            if (x < 0 || x > L) return 0;
+            if (x < secY1) {
+                return (x * (L - secY1)) / L;
+            } else {
+                return (secY1 * (L - x)) / L;
+            }
+        };
+
+        const getShearILValue = (x, secY2, L) => {
+            if (x < 0 || x > L) return 0;
+            if (x < secY2) {
+                return -x / L;
+            } else {
+                return 1 - (x / L);
+            }
+        };
+
+        function App() {
+            // State
+            const [unitKey, setUnitKey] = useState('si');
+            const [loadType, setLoadType] = useState('camion'); // 'camion' | 'tandem'
+            const [lengthInput, setLengthInput] = useState('20');
+            const [y1Input, setY1Input] = useState('10');
+            const [y2Input, setY2Input] = useState('5');
+            const [posType, setPosType] = useState('medio'); // 'medio' | 'barre' | 'personalizado' | 'slider'
+            const [sliderVal, setSliderVal] = useState('10');
+            const [customX, setCustomX] = useState('10');
+            const [viewMode, setViewMode] = useState('momento'); // 'momento' | 'cortante'
+            const [invertMomentY, setInvertMomentY] = useState(true); // Eng convention: tension on bottom (downwards)
+            const [imInput, setImInput] = useState('33'); // Dynamic Load Allowance (%)
+            const [y1Type, setY1Type] = useState('medio'); // 'medio' | 'barre' | 'personalizado' | 'slider'
+            const [y1SliderVal, setY1SliderVal] = useState('10'); // Y1 slider value
+            
+            // Base64 representations of charts for PDF printing
+            const [printImages, setPrintImages] = useState({
+                momentIL: '',
+                shearIL: '',
+                bmd: '',
+                sfd: ''
+            });
+
+            const activeUnit = UNIT_SYSTEMS[unitKey];
+
+            // Refs for Chart.js
+            const momentILCanvasRef = useRef(null);
+            const shearILCanvasRef = useRef(null);
+            const sfdCanvasRef = useRef(null);
+            const bmdCanvasRef = useRef(null);
+            
+            const momentILChartRef = useRef(null);
+            const shearILChartRef = useRef(null);
+            const sfdChartRef = useRef(null);
+            const bmdChartRef = useRef(null);
+
+            // Synchronize inputs when Unit System changes
+            const prevUnitKeyRef = useRef(unitKey);
+            useEffect(() => {
+                if (prevUnitKeyRef.current !== unitKey) {
+                    const nextUnit = UNIT_SYSTEMS[unitKey];
+                    setLengthInput(nextUnit.defL.toString());
+                    setY1Input(nextUnit.defY1.toString());
+                    setY2Input(nextUnit.defY2.toString());
+                    
+                    // Reset positions based on new L
+                    setSliderVal((nextUnit.defL / 2).toString());
+                    setCustomX((nextUnit.defL / 2).toString());
+                    
+                    // Reset Y1 values
+                    setY1SliderVal((nextUnit.defL / 2).toString());
+                    setY1Type('medio');
+                    
+                    prevUnitKeyRef.current = unitKey;
+                }
+            }, [unitKey]);
+
+            // Parse numeric values safely
+            const L = Math.max(0.1, parseFloat(lengthInput) || 10);
+            const imPercent = parseFloat(imInput) || 0;
+            
+            // Constrain Y1 analysis point
+            const Y1 = useMemo(() => {
+                if (y1Type === 'medio') {
+                    return L / 2;
+                } else if (y1Type === 'barre') {
+                    const offset = loadType === 'camion' ? activeUnit.barreOffsetTruck : activeUnit.barreOffsetTandem;
+                    return Math.max(0, L / 2 - offset);
+                } else if (y1Type === 'personalizado') {
+                    return Math.min(L, Math.max(0, parseFloat(y1Input) || 0));
+                } else if (y1Type === 'slider') {
+                    return Math.min(L, Math.max(0, parseFloat(y1SliderVal) || 0));
+                }
+                return L / 2;
+            }, [y1Type, y1Input, y1SliderVal, L, loadType, activeUnit]);
+
+            const Y2 = Math.min(L, Math.max(0, parseFloat(y2Input) || 0));
+
+            // Calculate Axle positions based on posType
+            const axleInfo = useMemo(() => {
+                const P = loadType === 'camion' ? activeUnit.truckP : activeUnit.tandemP;
+                const D = loadType === 'camion' ? activeUnit.truckD : activeUnit.tandemD;
+                
+                let x1 = 0; // Position of the front axle (Axle 1) from support A (x = 0)
+
+                if (posType === 'medio') {
+                    // Position central axle at L/2 for truck, or front axle at L/2 for tandem
+                    if (loadType === 'camion') {
+                        x1 = L / 2 + D[0];
+                    } else {
+                        x1 = L / 2;
+                    }
+                } else if (posType === 'barre') {
+                    if (loadType === 'tandem') {
+                        x1 = L / 2 + D[0] - activeUnit.barreOffsetTandem;
+                    } else {
+                        const x2 = L / 2 - activeUnit.barreOffsetTruck;
+                        x1 = x2 + D[0];
+                    }
+                } else if (posType === 'personalizado') {
+                    x1 = parseFloat(customX) || 0;
+                } else if (posType === 'slider') {
+                    x1 = parseFloat(sliderVal) || 0;
+                }
+
+                const axles = [];
+                axles.push({ name: 'Eje 1 (Delantero)', P: P[0], x: x1, color: '#f87171' });
+                
+                if (loadType === 'camion') {
+                    const x2 = x1 - D[0];
+                    const x3 = x2 - D[1];
+                    axles.push({ name: 'Eje 2 (Central)', P: P[1], x: x2, color: '#ef4444' });
+                    axles.push({ name: 'Eje 3 (Trasero)', P: P[2], x: x3, color: '#dc2626' });
+                } else {
+                    const x2 = x1 - D[0];
+                    axles.push({ name: 'Eje 2 (Trasero)', P: P[1], x: x2, color: '#ef4444' });
+                }
+
+                return axles.map(axle => ({
+                    ...axle,
+                    isOnBeam: axle.x >= 0 && axle.x <= L
+                }));
+            }, [L, loadType, activeUnit, posType, sliderVal, customX]);
+
+            // Handle slider input safely
+            const handleSliderChange = (e) => {
+                const val = e.target.value;
+                setSliderVal(val);
+                setCustomX(val);
+                setPosType('slider');
+            };
+
+            // Handle custom coordinate text input safely
+            const handleCustomXChange = (e) => {
+                const val = e.target.value;
+                setCustomX(val);
+                setSliderVal(val);
+                setPosType('personalizado');
+            };
+
+            // Synchronize manual coordinates when Y1 selection changes
+            const handleY1TypeChange = (type) => {
+                setY1Type(type);
+                if (type === 'medio') {
+                    setY1Input((L / 2).toFixed(3));
+                    setY1SliderVal((L / 2).toFixed(3));
+                } else if (type === 'barre') {
+                    const offset = loadType === 'camion' ? activeUnit.barreOffsetTruck : activeUnit.barreOffsetTandem;
+                    const val = Math.max(0, L / 2 - offset);
+                    setY1Input(val.toFixed(3));
+                    setY1SliderVal(val.toFixed(3));
+                }
+            };
+
+            // --- CALCULATIONS FOR RESULTS CARD ---
+            
+            // A. Bending Moment at Y1
+            const momentCalculations = useMemo(() => {
+                let M_vehiculo = 0;
+                const axleSteps = axleInfo.map(axle => {
+                    const n = axle.isOnBeam ? getMomentILValue(axle.x, Y1, L) : 0;
+                    const val = axle.P * n;
+                    if (axle.isOnBeam) {
+                        M_vehiculo += val;
+                    }
+                    return { ...axle, n, contribution: val };
+                });
+
+                const ilArea = (Y1 * (L - Y1)) / 2;
+                const M_carril = ilArea * activeUnit.laneW;
+                const M_im = M_vehiculo * (imPercent / 100);
+                const totalM = M_vehiculo + M_carril + M_im;
+
+                return {
+                    axleSteps,
+                    M_vehiculo,
+                    ilArea,
+                    M_carril,
+                    M_im,
+                    totalM
+                };
+            }, [axleInfo, Y1, L, activeUnit, imPercent]);
+
+            // B. Shear Force at Y2
+            const shearCalculations = useMemo(() => {
+                let V_vehiculo = 0;
+                const axleSteps = axleInfo.map(axle => {
+                    const n = axle.isOnBeam ? getShearILValue(axle.x, Y2, L) : 0;
+                    const val = axle.P * n;
+                    if (axle.isOnBeam) {
+                        V_vehiculo += val;
+                    }
+                    return { ...axle, n, contribution: val };
+                });
+
+                const positiveArea = Math.pow(L - Y2, 2) / (2 * L);
+                const negativeArea = -Math.pow(Y2, 2) / (2 * L);
+
+                const usePositiveArea = V_vehiculo >= 0;
+                const ilArea = usePositiveArea ? positiveArea : negativeArea;
+                const V_carril = ilArea * activeUnit.laneW;
+                const V_im = V_vehiculo * (imPercent / 100);
+                const totalV = V_vehiculo + V_carril + V_im;
+
+                return {
+                    axleSteps,
+                    V_vehiculo,
+                    positiveArea,
+                    negativeArea,
+                    usePositiveArea,
+                    ilArea,
+                    V_carril,
+                    V_im,
+                    totalV
+                };
+            }, [axleInfo, Y2, L, activeUnit, imPercent]);
+
+            // Special Button: Barre Maximum Absolute Moment Section
+            const triggerBarreAbsoluteMax = () => {
+                setPosType('barre');
+                setViewMode('momento');
+                setY1Type('barre');
+                
+                // Align custom inputs for vehicle
+                const D = loadType === 'camion' ? activeUnit.truckD : activeUnit.tandemD;
+                let x1 = 0;
+                if (loadType === 'tandem') {
+                    x1 = L / 2 + D[0] - activeUnit.barreOffsetTandem;
+                } else {
+                    x1 = (L / 2 - activeUnit.barreOffsetTruck) + D[0];
+                }
+                x1 = parseFloat(x1.toFixed(3));
+                setSliderVal(x1.toString());
+                setCustomX(x1.toString());
+
+                // Align Y1 custom values
+                const offset = loadType === 'camion' ? activeUnit.barreOffsetTruck : activeUnit.barreOffsetTandem;
+                const criticalY1 = Math.max(0, L / 2 - offset);
+                setY1Input(criticalY1.toFixed(3));
+                setY1SliderVal(criticalY1.toFixed(3));
+            };
+
+            // Special Button: Shear Maximum Absolute Reaction Section
+            const triggerShearAbsoluteMax = () => {
+                setViewMode('cortante');
+                setY2Input('0'); // evaluating shear at support x = 0
+                setPosType('personalizado');
+                
+                const D = loadType === 'camion' ? activeUnit.truckD : activeUnit.tandemD;
+                // Eje trasero (Eje 3 camión, Eje 2 tandem) en x = 0 => x1 = D[0]+D[1] o D[0]
+                const x1 = loadType === 'camion' ? (D[0] + D[1]) : D[0];
+                const x1Fixed = parseFloat(x1.toFixed(3));
+                setSliderVal(x1Fixed.toString());
+                setCustomX(x1Fixed.toString());
+            };
+
+            // PDF print exporter
+            const handleExportPDF = () => {
+                const momentIL = momentILCanvasRef.current ? momentILCanvasRef.current.toDataURL('image/png') : '';
+                const shearIL = shearILCanvasRef.current ? shearILCanvasRef.current.toDataURL('image/png') : '';
+                const bmd = bmdCanvasRef.current ? bmdCanvasRef.current.toDataURL('image/png') : '';
+                const sfd = sfdCanvasRef.current ? sfdCanvasRef.current.toDataURL('image/png') : '';
+                
+                setPrintImages({ momentIL, shearIL, bmd, sfd });
+                
+                setTimeout(() => {
+                    window.print();
+                }, 150);
+            };
+
+            // SFD (Shear Force Diagram) points generator
+            const sfdData = useMemo(() => {
+                const activeAxles = axleInfo.filter(a => a.isOnBeam);
+                const w = activeUnit.laneW;
+                
+                // Calculate support reactions
+                let Ra = 0.5 * w * L; // uniform load reaction
+                let Rb = 0.5 * w * L;
+                activeAxles.forEach(axle => {
+                    Ra += axle.P * (L - axle.x) / L;
+                    Rb += axle.P * axle.x / L;
+                });
+
+                const points = [];
+                const steps = 150;
+                const xValues = new Set([0, L]);
+                
+                for (let i = 1; i < steps; i++) {
+                    xValues.add((L * i) / steps);
+                }
+                
+                // Add points just before and just after each axle to represent vertical shear jumps
+                activeAxles.forEach(axle => {
+                    const eps = 0.0001;
+                    if (axle.x - eps > 0) xValues.add(axle.x - eps);
+                    xValues.add(axle.x);
+                    if (axle.x + eps < L) xValues.add(axle.x + eps);
+                });
+
+                // Add points just before and just after Y2 section for reference
+                const epsSec = 0.0001;
+                if (Y2 - epsSec > 0) xValues.add(Y2 - epsSec);
+                xValues.add(Y2);
+                if (Y2 + epsSec < L) xValues.add(Y2 + epsSec);
+
+                const sortedX = Array.from(xValues).sort((a, b) => a - b);
+                sortedX.forEach(x => {
+                    let sumP = 0;
+                    activeAxles.forEach(axle => {
+                        // Axles to the left of x
+                        if (axle.x < x - 0.00005) {
+                            sumP += axle.P;
+                        }
+                    });
+                    const y = Ra - w * x - sumP;
+                    points.push({ x, y });
+                });
+
+                return { Ra, Rb, points };
+            }, [L, axleInfo, Y2, activeUnit]);
+
+            // Bending Moment Diagram (BMD) points generator
+            const bmdData = useMemo(() => {
+                const activeAxles = axleInfo.filter(a => a.isOnBeam);
+                const w = activeUnit.laneW;
+
+                let Ra = 0.5 * w * L;
+                activeAxles.forEach(axle => {
+                    Ra += axle.P * (L - axle.x) / L;
+                });
+
+                const xValues = new Set([0, L]);
+                const steps = 150;
+                for (let i = 1; i < steps; i++) {
+                    xValues.add((L * i) / steps);
+                }
+                activeAxles.forEach(axle => {
+                    xValues.add(axle.x);
+                });
+                xValues.add(Y1);
+
+                const sortedX = Array.from(xValues).sort((a, b) => a - b);
+                return sortedX.map(x => {
+                    let momentP = 0;
+                    activeAxles.forEach(axle => {
+                        if (axle.x < x) {
+                            momentP += axle.P * (x - axle.x);
+                        }
+                    });
+                    const y = Ra * x - 0.5 * w * x * x - momentP;
+                    return { x, y };
+                });
+            }, [L, axleInfo, Y1, activeUnit]);
+
+            // Update Chart.js Plots
+            useEffect(() => {
+                let activeCharts = [];
+
+                // --- PLOT 1: INFLUENCE LINE FOR MOMENT ---
+                if (viewMode === 'momento' && momentILCanvasRef.current) {
+                    const ctx = momentILCanvasRef.current.getContext('2d');
+                    
+                    const ilPoints = [
+                        { x: 0, y: 0 },
+                        { x: Y1, y: getMomentILValue(Y1, Y1, L) },
+                        { x: L, y: 0 }
+                    ];
+
+                    const scatterData = axleInfo.map(axle => ({
+                        x: axle.x,
+                        y: axle.isOnBeam ? getMomentILValue(axle.x, Y1, L) : 0,
+                        label: `${axle.name}: ${axle.P} ${activeUnit.force}`,
+                        isOnBeam: axle.isOnBeam
+                    }));
+
+                    if (momentILChartRef.current) {
+                        momentILChartRef.current.destroy();
+                    }
+
+                    momentILChartRef.current = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            datasets: [
+                                {
+                                    label: 'Línea de Influencia (Momento)',
+                                    data: ilPoints,
+                                    borderColor: '#10b981',
+                                    borderWidth: 3,
+                                    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                                    fill: true,
+                                    tension: 0,
+                                    pointRadius: 0,
+                                },
+                                {
+                                    label: 'Posición de Ejes',
+                                    data: scatterData.filter(pt => pt.isOnBeam),
+                                    type: 'scatter',
+                                    backgroundColor: '#ef4444',
+                                    borderColor: '#ffffff',
+                                    borderWidth: 2,
+                                    pointRadius: 7,
+                                    pointHoverRadius: 9,
+                                    showLine: false,
+                                }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: {
+                                    labels: { color: '#94a3b8', font: { family: 'Outfit', size: 12 } }
+                                },
+                                tooltip: {
+                                    callbacks: {
+                                        label: (context) => {
+                                            if (context.datasetIndex === 1) {
+                                                const pt = scatterData.filter(p => p.isOnBeam)[context.dataIndex];
+                                                return `${pt.label} (x = ${pt.x.toFixed(2)} ${activeUnit.len}, n = ${context.parsed.y.toFixed(3)})`;
+                                            }
+                                            return `x = ${context.parsed.x.toFixed(2)} ${activeUnit.len}, n = ${context.parsed.y.toFixed(3)}`;
+                                        }
+                                    }
+                                }
+                            },
+                            scales: {
+                                x: {
+                                    type: 'linear',
+                                    title: { display: true, text: `Posición en la Viga (${activeUnit.len})`, color: '#94a3b8', font: { family: 'Outfit' } },
+                                    ticks: { color: '#64748b' },
+                                    grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                                    min: 0,
+                                    max: L
+                                },
+                                y: {
+                                    title: { display: true, text: `Ordenada de Influencia (${activeUnit.len})`, color: '#94a3b8', font: { family: 'Outfit' } },
+                                    ticks: { color: '#64748b' },
+                                    grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                                    min: 0,
+                                }
+                            }
+                        }
+                    });
+                    activeCharts.push(momentILChartRef.current);
+                }
+
+                // --- PLOT 2: INFLUENCE LINE FOR SHEAR ---
+                if (viewMode === 'cortante' && shearILCanvasRef.current) {
+                    const ctx = shearILCanvasRef.current.getContext('2d');
+                    
+                    const ilPoints = [
+                        { x: 0, y: 0 },
+                        { x: Y2 - 0.0001, y: -Y2 / L },
+                        { x: Y2 + 0.0001, y: 1 - (Y2 / L) },
+                        { x: L, y: 0 }
+                    ];
+
+                    const scatterData = axleInfo.map(axle => ({
+                        x: axle.x,
+                        y: axle.isOnBeam ? getShearILValue(axle.x, Y2, L) : 0,
+                        label: `${axle.name}: ${axle.P} ${activeUnit.force}`,
+                        isOnBeam: axle.isOnBeam
+                    }));
+
+                    if (shearILChartRef.current) {
+                        shearILChartRef.current.destroy();
+                    }
+
+                    shearILChartRef.current = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            datasets: [
+                                {
+                                    label: 'Línea de Influencia (Cortante)',
+                                    data: ilPoints,
+                                    borderColor: '#0ea5e9',
+                                    borderWidth: 3,
+                                    backgroundColor: 'rgba(14, 165, 233, 0.12)',
+                                    fill: true,
+                                    tension: 0,
+                                    pointRadius: 0,
+                                },
+                                {
+                                    label: 'Posición de Ejes',
+                                    data: scatterData.filter(pt => pt.isOnBeam),
+                                    type: 'scatter',
+                                    backgroundColor: '#ef4444',
+                                    borderColor: '#ffffff',
+                                    borderWidth: 2,
+                                    pointRadius: 7,
+                                    pointHoverRadius: 9,
+                                    showLine: false,
+                                }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: {
+                                    labels: { color: '#94a3b8', font: { family: 'Outfit', size: 12 } }
+                                },
+                                tooltip: {
+                                    callbacks: {
+                                        label: (context) => {
+                                            if (context.datasetIndex === 1) {
+                                                const pt = scatterData.filter(p => p.isOnBeam)[context.dataIndex];
+                                                return `${pt.label} (x = ${pt.x.toFixed(2)} ${activeUnit.len}, n = ${context.parsed.y.toFixed(3)})`;
+                                            }
+                                            return `x = ${context.parsed.x.toFixed(2)} ${activeUnit.len}, n = ${context.parsed.y.toFixed(3)}`;
+                                        }
+                                    }
+                                }
+                            },
+                            scales: {
+                                x: {
+                                    type: 'linear',
+                                    title: { display: true, text: `Posición en la Viga (${activeUnit.len})`, color: '#94a3b8', font: { family: 'Outfit' } },
+                                    ticks: { color: '#64748b' },
+                                    grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                                    min: 0,
+                                    max: L
+                                },
+                                y: {
+                                    title: { display: true, text: `Ordenada de Influencia`, color: '#94a3b8', font: { family: 'Outfit' } },
+                                    ticks: { color: '#64748b' },
+                                    grid: { color: 'rgba(51, 65, 85, 0.3)' }
+                                }
+                            }
+                        }
+                    });
+                    activeCharts.push(shearILChartRef.current);
+                }
+
+                // --- PLOT 3: SHEAR FORCE DIAGRAM (SFD) ---
+                if (viewMode === 'cortante' && sfdCanvasRef.current) {
+                    const ctx = sfdCanvasRef.current.getContext('2d');
+                    
+                    if (sfdChartRef.current) {
+                        sfdChartRef.current.destroy();
+                    }
+
+                    sfdChartRef.current = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            datasets: [
+                                {
+                                    label: `Diagrama de Cortantes (V) [${activeUnit.shear}]`,
+                                    data: sfdData.points,
+                                    borderColor: '#38bdf8',
+                                    borderWidth: 2,
+                                    backgroundColor: 'rgba(56, 189, 248, 0.1)',
+                                    fill: true,
+                                    tension: 0,
+                                    pointRadius: 0,
+                                }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: {
+                                    labels: { color: '#94a3b8', font: { family: 'Outfit', size: 12 } }
+                                },
+                                tooltip: {
+                                    callbacks: {
+                                        label: (context) => {
+                                            return `x = ${context.parsed.x.toFixed(2)} ${activeUnit.len}, V = ${context.parsed.y.toFixed(2)} ${activeUnit.shear}`;
+                                        }
+                                    }
+                                }
+                            },
+                            scales: {
+                                x: {
+                                    type: 'linear',
+                                    title: { display: true, text: `Posición en la Viga (${activeUnit.len})`, color: '#94a3b8', font: { family: 'Outfit' } },
+                                    ticks: { color: '#64748b' },
+                                    grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                                    min: 0,
+                                    max: L
+                                },
+                                y: {
+                                    title: { display: true, text: `Cortante (${activeUnit.shear})`, color: '#94a3b8', font: { family: 'Outfit' } },
+                                    ticks: { color: '#64748b' },
+                                    grid: { color: 'rgba(51, 65, 85, 0.3)' }
+                                }
+                            }
+                        }
+                    });
+                    activeCharts.push(sfdChartRef.current);
+                }
+
+                // Cleanup on unmount or view change
+                return () => {
+                    activeCharts.forEach(c => {
+                        if (c) c.destroy();
+                    });
+                };
+
+            }, [viewMode, Y1, Y2, L, axleInfo, activeUnit, sfdData]);
+
+            // Update Bending Moment Diagram (BMD) Chart
+            useEffect(() => {
+                if (viewMode === 'momento' && bmdCanvasRef.current) {
+                    const ctx = bmdCanvasRef.current.getContext('2d');
+                    
+                    if (bmdChartRef.current) {
+                        bmdChartRef.current.destroy();
+                    }
+
+                    bmdChartRef.current = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            datasets: [
+                                {
+                                    label: `Momento Flector (M) [${activeUnit.moment}]`,
+                                    data: bmdData,
+                                    borderColor: '#34d399',
+                                    borderWidth: 2,
+                                    backgroundColor: 'rgba(52, 211, 153, 0.1)',
+                                    fill: true,
+                                    tension: 0,
+                                    pointRadius: 0
+                                }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: {
+                                    labels: { color: '#94a3b8', font: { family: 'Outfit', size: 12 } }
+                                },
+                                tooltip: {
+                                    callbacks: {
+                                        label: (context) => {
+                                            return `x = ${context.parsed.x.toFixed(2)} ${activeUnit.len}, M = ${context.parsed.y.toFixed(2)} ${activeUnit.moment}`;
+                                        }
+                                    }
+                                }
+                            },
+                            scales: {
+                                x: {
+                                    type: 'linear',
+                                    title: { display: true, text: `Posición en la Viga (${activeUnit.len})`, color: '#94a3b8', font: { family: 'Outfit' } },
+                                    ticks: { color: '#64748b' },
+                                    grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                                    min: 0,
+                                    max: L
+                                },
+                                y: {
+                                    title: { display: true, text: `Momento (${activeUnit.moment})`, color: '#94a3b8', font: { family: 'Outfit' } },
+                                    ticks: { color: '#64748b' },
+                                    grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                                    reverse: invertMomentY
+                                }
+                            }
+                        }
+                    });
+                }
+
+                return () => {
+                    if (bmdChartRef.current) {
+                        bmdChartRef.current.destroy();
+                    }
+                };
+            }, [viewMode, bmdData, activeUnit, invertMomentY, L]);
+
+            return (
+                <div className="min-h-screen flex flex-col px-4 py-6 md:px-8 max-w-7xl mx-auto space-y-6">
+                    
+                    {/* 1. ACADEMIC HEADER */}
+                    <header className="no-print bg-slate-900/60 backdrop-blur-md border border-slate-800/80 rounded-2xl p-6 text-center shadow-2xl relative overflow-hidden">
+                        <div className="absolute inset-0 bg-gradient-to-r from-brand-600/10 via-transparent to-shear-600/10 opacity-30"></div>
+                        <div className="relative z-10 flex flex-col md:flex-row justify-between items-center space-y-4 md:space-y-0">
+                            {/* Logo simulation */}
+                            <div className="flex items-center space-x-3">
+                                <div className="bg-brand-500/20 text-brand-500 p-3 rounded-xl border border-brand-500/30 shadow-lg shadow-brand-500/10">
+                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                                    </svg>
+                                </div>
+                                <div className="text-left">
+                                    <h1 className="text-xl font-bold tracking-tight text-white">U.A.G.R.M.</h1>
+                                    <p className="text-xs text-slate-400 font-medium">Universidad Autónoma Gabriel René Moreno</p>
+                                </div>
+                            </div>
+                            
+                            <div className="text-center flex flex-col items-center">
+                                <h1 className="text-2xl md:text-3xl font-extrabold tracking-wider uppercase text-transparent bg-clip-text bg-gradient-to-r from-brand-400 to-emerald-400 drop-shadow-md">
+                                    Carga Viva HL-93
+                                </h1>
+                                <h2 className="text-xs md:text-sm font-semibold text-slate-300 mt-1 uppercase tracking-wider">
+                                    Análisis de Momento Flector y Fuerza Cortante
+                                </h2>
+                            </div>
+                            
+                            <div className="text-right flex flex-col items-center md:items-end space-y-2 text-xs md:text-sm text-slate-400">
+                                <div className="space-y-0.5 text-center md:text-right">
+                                    <p><span className="text-slate-500 font-medium">Materias:</span> <span className="text-slate-200 font-semibold">CIV311 Hormigón Pretensado y CIV312 Puentes</span></p>
+                                    <p><span className="text-slate-500 font-medium">Autor:</span> <span className="text-slate-200 font-semibold">Vladimir Hugo Pardo Tupa</span></p>
+                                    <p><span className="text-slate-500 font-medium">Docente:</span> <span className="text-slate-200 font-semibold">Ing. MSc. Percy F. Camacho Rioja</span></p>
+                                </div>
+                                <button
+                                    onClick={handleExportPDF}
+                                    className="no-print mt-1.5 bg-gradient-to-r from-brand-500 to-brand-600 hover:from-brand-400 hover:to-brand-500 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs uppercase tracking-wider transition-all duration-300 shadow-md shadow-brand-500/10 flex items-center space-x-1.5 active:scale-95"
+                                >
+                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                                    </svg>
+                                    <span>Exportar Memoria de Cálculo</span>
+                                </button>
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* MAIN WORKSPACE */}
+                    <main className="no-print grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                        
+                        {/* 2. CONTROL PANEL (LEFT) */}
+                        <section className="lg:col-span-4 bg-slate-900/40 backdrop-blur-sm border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-5">
+                            <div className="flex items-center space-x-2 border-b border-slate-800 pb-3">
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-brand-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                                </svg>
+                                <h3 className="font-bold text-white tracking-wide">Parámetros de Entrada</h3>
+                            </div>
+
+                            {/* Selector de Unidades */}
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Selector de Unidades</label>
+                                <select 
+                                    value={unitKey}
+                                    onChange={(e) => setUnitKey(e.target.value)}
+                                    className="w-full bg-slate-950 border border-slate-800 text-slate-200 px-3 py-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 transition-all font-medium text-sm cursor-pointer"
+                                >
+                                    {Object.keys(UNIT_SYSTEMS).map(key => (
+                                        <option key={key} value={key}>{UNIT_SYSTEMS[key].name}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {/* Selector de Tipo de Carga */}
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Tipo de Carga de Diseño</label>
+                                <select 
+                                    value={loadType}
+                                    onChange={(e) => setLoadType(e.target.value)}
+                                    className="w-full bg-slate-950 border border-slate-800 text-slate-200 px-3 py-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 transition-all font-medium text-sm cursor-pointer"
+                                >
+                                    <option value="camion">Camión de Diseño + Carril</option>
+                                    <option value="tandem">Tándem de Diseño + Carril</option>
+                                </select>
+                            </div>
+
+                            {/* Gráfico Ilustrativo de Carga */}
+                            <div className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-4 flex flex-col items-center w-full">
+                                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">Configuración de Carga HL-93</span>
+                                {loadType === 'camion' ? (
+                                    <svg viewBox="0 0 320 85" className="w-full max-w-md text-slate-200 py-1">
+                                        {/* Lane distributed load representation */}
+                                        <rect x="10" y="55" width="300" height="8" fill="rgba(16, 185, 129, 0.15)" stroke="rgba(16, 185, 129, 0.3)" strokeWidth="1" rx="1" />
+                                        <text x="160" y="77" textAnchor="middle" fontSize="10" fontWeight="500" fill="#a7f3d0">Carril de Diseño: {activeUnit.laneW} {activeUnit.distLoad}</text>
+                                        
+                                        {/* Spacing lines */}
+                                        <line x1="60" y1="42" x2="160" y2="42" stroke="#64748b" strokeWidth="1" strokeDasharray="2 2" />
+                                        <line x1="160" y1="42" x2="260" y2="42" stroke="#64748b" strokeWidth="1" strokeDasharray="2 2" />
+                                        <text x="110" y="38" textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#94a3b8">{activeUnit.truckD[0]} {activeUnit.len}</text>
+                                        <text x="210" y="38" textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#94a3b8">{activeUnit.truckD[1]} {activeUnit.len}</text>
+ 
+                                        {/* Load Axles (Arrows) */}
+                                        {/* Front Axle */}
+                                        <line x1="60" y1="12" x2="60" y2="48" stroke="#f87171" strokeWidth="2" />
+                                        <path d="M60,48 L56,41 L64,41 Z" fill="#f87171" />
+                                        <text x="60" y="8" textAnchor="middle" fontSize="10.5" fontWeight="bold" fill="#f87171">{activeUnit.truckP[0]} {activeUnit.force}</text>
+                                        
+                                        {/* Middle Axle */}
+                                        <line x1="160" y1="12" x2="160" y2="48" stroke="#ef4444" strokeWidth="2.5" />
+                                        <path d="M160,48 L155,40 L165,40 Z" fill="#ef4444" />
+                                        <text x="160" y="8" textAnchor="middle" fontSize="10.5" fontWeight="bold" fill="#ef4444">{activeUnit.truckP[1]} {activeUnit.force}</text>
+                                        
+                                        {/* Rear Axle */}
+                                        <line x1="260" y1="12" x2="260" y2="48" stroke="#dc2626" strokeWidth="2.5" />
+                                        <path d="M260,48 L255,40 L265,40 Z" fill="#dc2626" />
+                                        <text x="260" y="8" textAnchor="middle" fontSize="10.5" fontWeight="bold" fill="#dc2626">{activeUnit.truckP[2]} {activeUnit.force}</text>
+                                    </svg>
+                                ) : (
+                                    <svg viewBox="0 0 320 85" className="w-full max-w-md text-slate-200 py-1">
+                                        {/* Lane distributed load representation */}
+                                        <rect x="10" y="55" width="300" height="8" fill="rgba(16, 185, 129, 0.15)" stroke="rgba(16, 185, 129, 0.3)" strokeWidth="1" rx="1" />
+                                        <text x="160" y="77" textAnchor="middle" fontSize="10" fontWeight="500" fill="#a7f3d0">Carril de Diseño: {activeUnit.laneW} {activeUnit.distLoad}</text>
+                                        
+                                        {/* Spacing line */}
+                                        <line x1="100" y1="42" x2="220" y2="42" stroke="#64748b" strokeWidth="1" strokeDasharray="2 2" />
+                                        <text x="160" y="38" textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#94a3b8">{activeUnit.tandemD[0]} {activeUnit.len}</text>
+ 
+                                        {/* Load Axles (Arrows) */}
+                                        {/* Axle 1 */}
+                                        <line x1="100" y1="12" x2="100" y2="48" stroke="#ef4444" strokeWidth="2.5" />
+                                        <path d="M100,48 L95,40 L105,40 Z" fill="#ef4444" />
+                                        <text x="100" y="8" textAnchor="middle" fontSize="10.5" fontWeight="bold" fill="#ef4444">{activeUnit.tandemP[0]} {activeUnit.force}</text>
+                                        
+                                        {/* Axle 2 */}
+                                        <line x1="220" y1="12" x2="220" y2="48" stroke="#ef4444" strokeWidth="2.5" />
+                                        <path d="M220,48 L215,40 L225,40 Z" fill="#ef4444" />
+                                        <text x="220" y="8" textAnchor="middle" fontSize="10.5" fontWeight="bold" fill="#ef4444">{activeUnit.tandemP[1]} {activeUnit.force}</text>
+                                    </svg>
+                                )}
+                            </div>
+
+                            {/* Parámetros de la Viga y Carga */}
+                            <div className="space-y-4 border-t border-b border-slate-800 py-4">
+                                {/* Longitud L */}
+                                <div className="flex items-center justify-between">
+                                    <label className="text-xs font-semibold text-slate-300">Longitud de viga (L):</label>
+                                    <div className="relative w-32">
+                                        <input 
+                                            type="number"
+                                            value={lengthInput}
+                                            onChange={(e) => setLengthInput(Math.max(0.1, parseFloat(e.target.value) || 0).toString())}
+                                            className="w-full bg-slate-950 border border-slate-800 text-slate-200 pl-2 pr-8 py-1 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 font-mono text-sm text-right"
+                                            min="0.1" step="any"
+                                        />
+                                        <span className="absolute right-2.5 top-1.5 text-xs text-slate-500 font-medium">{activeUnit.len}</span>
+                                    </div>
+                                </div>
+
+                                {/* Incremento Dinámico IM */}
+                                <div className="flex items-center justify-between">
+                                    <label className="text-xs font-semibold text-slate-300">Incremento Dinámico (IM):</label>
+                                    <div className="relative w-32">
+                                        <input 
+                                            type="number"
+                                            value={imInput}
+                                            onChange={(e) => setImInput(Math.max(0, parseFloat(e.target.value) || 0).toString())}
+                                            className="w-full bg-slate-950 border border-slate-800 text-slate-200 pl-2 pr-8 py-1 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 font-mono text-sm text-right"
+                                            min="0" max="200" step="any"
+                                        />
+                                        <span className="absolute right-2.5 top-1.5 text-xs text-slate-500 font-medium">%</span>
+                                    </div>
+                                </div>
+
+                                {/* Controles para Sección Y1 */}
+                                <div className="space-y-2">
+                                    <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Sección Y1 (Momento)</label>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        {[
+                                            { id: 'medio', label: 'Centro (L/2)' },
+                                            { id: 'barre', label: 'T. de Barré' },
+                                            { id: 'personalizado', label: 'Personalizado' },
+                                            { id: 'slider', label: 'Deslizador' }
+                                        ].map(opt => (
+                                            <button
+                                                key={opt.id}
+                                                type="button"
+                                                onClick={() => handleY1TypeChange(opt.id)}
+                                                className={`px-2 py-1.5 text-xs font-semibold rounded-lg border transition-all text-left ${
+                                                    y1Type === opt.id 
+                                                    ? 'bg-brand-600/15 border-brand-500/50 text-brand-500' 
+                                                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:bg-slate-900/50 hover:text-slate-300'
+                                                }`}
+                                            >
+                                                {opt.label}
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    {/* Campo numérico para Y1 personalizado */}
+                                    {y1Type === 'personalizado' && (
+                                        <div className="flex items-center justify-between bg-slate-950/50 border border-slate-800 p-2 rounded-xl mt-1.5">
+                                            <span className="text-xs font-medium text-slate-400">Y1 Manual:</span>
+                                            <div className="relative w-28">
+                                                <input 
+                                                    type="number"
+                                                    value={y1Input}
+                                                    onChange={(e) => setY1Input(Math.min(L, Math.max(0, parseFloat(e.target.value) || 0)).toString())}
+                                                    className="w-full bg-slate-950 border border-slate-800 text-slate-200 pl-2 pr-8 py-1 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 font-mono text-sm text-right"
+                                                    min="0" max={L} step="any"
+                                                />
+                                                <span className="absolute right-2 top-1 text-xs text-slate-500 font-semibold">{activeUnit.len}</span>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Slider para Y1 */}
+                                    {y1Type === 'slider' && (
+                                        <div className="space-y-1 bg-slate-950/50 border border-slate-800 p-2 rounded-xl mt-1.5">
+                                            <div className="flex justify-between items-center text-xs">
+                                                <span className="text-slate-400 font-medium">Y1:</span>
+                                                <span className="font-mono text-brand-500 font-bold">{parseFloat(y1SliderVal).toFixed(2)} / {L.toFixed(2)} {activeUnit.len}</span>
+                                            </div>
+                                            <input 
+                                                type="range"
+                                                min="0" 
+                                                max={L} 
+                                                step="0.05"
+                                                value={y1SliderVal}
+                                                onChange={(e) => setY1SliderVal(e.target.value)}
+                                                className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-ew-resize accent-brand-500"
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Distancia Y2 para Cortante */}
+                                <div className="flex items-center justify-between">
+                                    <label className="text-xs font-semibold text-slate-300">Sección Y2 (Cortante):</label>
+                                    <div className="relative w-32">
+                                        <input 
+                                            type="number"
+                                            value={y2Input}
+                                            onChange={(e) => setY2Input(Math.min(L, Math.max(0, parseFloat(e.target.value) || 0)).toString())}
+                                            className="w-full bg-slate-950 border border-slate-800 text-slate-200 pl-2 pr-8 py-1 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 font-mono text-sm text-right"
+                                            min="0" max={L} step="any"
+                                        />
+                                        <span className="absolute right-2.5 top-1.5 text-xs text-slate-500 font-medium">{activeUnit.len}</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Posición de la Carga Viva */}
+                            <div className="space-y-2.5">
+                                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Posición de Carga Viva (Eje 1)</label>
+                                <div className="grid grid-cols-2 gap-2">
+                                    {[
+                                        { id: 'medio', label: '1. Centro (L/2)' },
+                                        { id: 'barre', label: '2. Barré Óptimo' },
+                                        { id: 'personalizado', label: '3. Personalizado' },
+                                        { id: 'slider', label: '4. Deslizador' }
+                                    ].map(opt => (
+                                        <button
+                                            key={opt.id}
+                                            onClick={() => {
+                                                setPosType(opt.id);
+                                                if (opt.id === 'medio') {
+                                                    const D = loadType === 'camion' ? activeUnit.truckD : activeUnit.tandemD;
+                                                    const val = loadType === 'camion' ? (L/2 + D[0]) : (L/2);
+                                                    setSliderVal(val.toFixed(3));
+                                                    setCustomX(val.toFixed(3));
+                                                } else if (opt.id === 'barre') {
+                                                    const D = loadType === 'camion' ? activeUnit.truckD : activeUnit.tandemD;
+                                                    let x1 = 0;
+                                                    if (loadType === 'tandem') {
+                                                        x1 = L / 2 + D[0] - activeUnit.barreOffsetTandem;
+                                                    } else {
+                                                        x1 = (L / 2 - activeUnit.barreOffsetTruck) + D[0];
+                                                    }
+                                                    setSliderVal(x1.toFixed(3));
+                                                    setCustomX(x1.toFixed(3));
+                                                }
+                                            }}
+                                            className={`px-3 py-2 text-xs font-semibold rounded-xl text-left border transition-all ${
+                                                posType === opt.id 
+                                                ? 'bg-brand-600/15 border-brand-500/50 text-brand-500 shadow-md shadow-brand-500/5' 
+                                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:bg-slate-900/50 hover:text-slate-300'
+                                            }`}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                {/* Custom X Coordinate Input */}
+                                {posType === 'personalizado' && (
+                                    <div className="flex items-center justify-between bg-slate-950/50 border border-slate-800 p-2.5 rounded-xl">
+                                        <span className="text-xs font-medium text-slate-400">Coord. x del Eje 1:</span>
+                                        <div className="relative w-28">
+                                            <input 
+                                                type="number"
+                                                value={customX}
+                                                onChange={handleCustomXChange}
+                                                className="w-full bg-slate-950 border border-slate-800 text-slate-200 pl-2 pr-8 py-1 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 font-mono text-sm text-right"
+                                                min="-50" max={L+50} step="any"
+                                            />
+                                            <span className="absolute right-2 top-1 text-xs text-slate-500 font-semibold">{activeUnit.len}</span>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Interactive Slider Input */}
+                                {posType === 'slider' && (
+                                    <div className="space-y-1 bg-slate-950/50 border border-slate-800 p-2.5 rounded-xl">
+                                        <div className="flex justify-between items-center text-xs">
+                                            <span className="text-slate-400 font-medium">Desplazar Tren:</span>
+                                            <span className="font-mono text-brand-500 font-bold">{parseFloat(sliderVal).toFixed(2)} / {L.toFixed(2)} {activeUnit.len}</span>
+                                        </div>
+                                        <input 
+                                            type="range"
+                                            min={-(loadType === 'camion' ? activeUnit.truckD[0] + activeUnit.truckD[1] : activeUnit.tandemD[0])} 
+                                            max={L + 5} 
+                                            step="0.05"
+                                            value={sliderVal}
+                                            onChange={handleSliderChange}
+                                            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-ew-resize accent-brand-500"
+                                        />
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Selector de Visualización */}
+                            <div className="space-y-2">
+                                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Visualización</label>
+                                <div className="grid grid-cols-2 gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800/80">
+                                    <button 
+                                        onClick={() => setViewMode('momento')}
+                                        className={`py-1.5 text-xs font-bold rounded-lg transition-all ${
+                                            viewMode === 'momento' 
+                                            ? 'bg-brand-500 text-slate-950 shadow-md shadow-brand-500/10' 
+                                            : 'text-slate-400 hover:text-slate-200'
+                                        }`}
+                                    >
+                                        Ver Momento
+                                    </button>
+                                    <button 
+                                        onClick={() => setViewMode('cortante')}
+                                        className={`py-1.5 text-xs font-bold rounded-lg transition-all ${
+                                            viewMode === 'cortante' 
+                                            ? 'bg-shear-500 text-slate-950 shadow-md shadow-shear-500/10' 
+                                            : 'text-slate-400 hover:text-slate-200'
+                                        }`}
+                                    >
+                                        Ver Cortante
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Botones Especiales de Máximos */}
+                            <div className="grid grid-cols-2 gap-2.5">
+                                <button
+                                    onClick={triggerBarreAbsoluteMax}
+                                    className="relative group overflow-hidden bg-gradient-to-r from-brand-600 to-emerald-500 hover:from-brand-500 hover:to-emerald-400 text-slate-950 py-3 rounded-xl font-bold text-[10px] uppercase tracking-wider transition-all duration-300 shadow-md shadow-brand-500/10 hover:shadow-brand-500/20 active:scale-[0.98] flex items-center justify-center space-x-1"
+                                    title="Calcula la posición para el momento flector máximo absoluto utilizando el teorema de Barré"
+                                >
+                                    <svg xmlns="http://www.w3.org/2050/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                                    </svg>
+                                    <span>Momento Máx</span>
+                                </button>
+                                <button
+                                    onClick={triggerShearAbsoluteMax}
+                                    className="relative group overflow-hidden bg-gradient-to-r from-shear-600 to-sky-500 hover:from-shear-500 hover:to-sky-400 text-slate-950 py-3 rounded-xl font-bold text-[10px] uppercase tracking-wider transition-all duration-300 shadow-md shadow-shear-500/10 hover:shadow-shear-500/20 active:scale-[0.98] flex items-center justify-center space-x-1"
+                                    title="Calcula la posición para el cortante máximo absoluto ubicando el eje pesado en el apoyo"
+                                >
+                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 002 2h2a2 2 0 002-2z" />
+                                    </svg>
+                                    <span>Cortante Máx</span>
+                                </button>
+                            </div>
+                        </section>
+
+                        {/* 3. VISUALIZATION AND CALCULATION CARD (RIGHT) */}
+                        <section className="lg:col-span-8 flex flex-col space-y-6">
+                            
+                            {/* A. BEAM SCHEME (SVG) */}
+                            <div className="bg-slate-900/40 backdrop-blur-sm border border-slate-800/80 rounded-2xl p-5 shadow-xl relative">
+                                <div className="flex justify-between items-center mb-4 border-b border-slate-800/60 pb-2.5">
+                                    <h4 className="font-bold text-white text-sm tracking-wide">Esquema Dinámico de la Viga</h4>
+                                    <span className="text-xs font-mono bg-slate-950 px-2 py-0.5 rounded border border-slate-800 text-slate-400">
+                                        Viga L = {L} {activeUnit.len}
+                                    </span>
+                                </div>
+                                
+                                <div className="w-full overflow-x-auto">
+                                    {/* Interactive Beam Drawing */}
+                                    <svg viewBox="0 0 800 200" className="w-full min-w-[650px] h-48 select-none">
+                                        {/* Definitions for patterns/gradients */}
+                                        <defs>
+                                            {/* Lane load pattern representation */}
+                                            <pattern id="distLoadPattern" width="10" height="20" patternUnits="userSpaceOnUse">
+                                                <path d="M 5,0 L 5,20 M 2,15 L 5,20 L 8,15" fill="none" stroke="#10b981" strokeWidth="0.8" opacity="0.35" />
+                                            </pattern>
+                                            <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                                                <rect width="2" height="8" fill="#475569" opacity="0.4" />
+                                            </pattern>
+                                        </defs>
+
+                                        {/* Highlight Analysis Section Line Y1 or Y2 */}
+                                        {viewMode === 'momento' ? (
+                                            <g>
+                                                <line 
+                                                    x1={50 + 700 * (Y1 / L)} y1="40" 
+                                                    x2={50 + 700 * (Y1 / L)} y2="150" 
+                                                    stroke="#10b981" strokeWidth="1.5" strokeDasharray="4 4" 
+                                                />
+                                                <circle cx={50 + 700 * (Y1 / L)} cy="100" r="4.5" fill="#10b981" />
+                                                <text x={50 + 700 * (Y1 / L)} y="165" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#10b981">Sección Y1 ({Y1} {activeUnit.len})</text>
+                                            </g>
+                                        ) : (
+                                            <g>
+                                                <line 
+                                                    x1={50 + 700 * (Y2 / L)} y1="40" 
+                                                    x2={50 + 700 * (Y2 / L)} y2="150" 
+                                                    stroke="#0ea5e9" strokeWidth="1.5" strokeDasharray="4 4" 
+                                                />
+                                                <circle cx={50 + 700 * (Y2 / L)} cy="100" r="4.5" fill="#0ea5e9" />
+                                                <text x={50 + 700 * (Y2 / L)} y="165" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#0ea5e9">Sección Y2 ({Y2} {activeUnit.len})</text>
+                                            </g>
+                                        )}
+
+                                        {/* Distributed Lane Load (Carril) */}
+                                        <rect x="50" y="100" width="700" height="20" fill="url(#distLoadPattern)" />
+                                        <text x="400" y="132" textAnchor="middle" fontSize="9" fill="#10b981" opacity="0.8">
+                                            Carga de Carril (Repartida) = {activeUnit.laneW} {activeUnit.distLoad}
+                                        </text>
+
+                                        {/* The Beam Body */}
+                                        <rect x="50" y="92" width="700" height="15" fill="#475569" rx="3" stroke="#64748b" strokeWidth="1" />
+
+                                        {/* Left Support (Pin / Apoyo Fijo A) */}
+                                        <g>
+                                            <polygon points="50,107 40,123 60,123" fill="#334155" stroke="#475569" strokeWidth="1.5" />
+                                            <rect x="35" y="123" width="30" height="4" fill="url(#hatch)" />
+                                            <text x="30" y="112" fontSize="12" fontWeight="bold" fill="#94a3b8">A</text>
+                                        </g>
+
+                                        {/* Right Support (Roller / Apoyo Móvil B) */}
+                                        <g>
+                                            <polygon points="750,107 740,120 760,120" fill="#334155" stroke="#475569" strokeWidth="1.5" />
+                                            <circle cx="744" cy="123" r="2.5" fill="#475569" />
+                                            <circle cx="756" cy="123" r="2.5" fill="#475569" />
+                                            <line x1="735" y1="126" x2="765" y2="126" stroke="#475569" strokeWidth="1.5" />
+                                            <rect x="735" y="126" width="30" height="4" fill="url(#hatch)" />
+                                            <text x="768" y="112" fontSize="12" fontWeight="bold" fill="#94a3b8">B</text>
+                                        </g>
+
+                                        {/* Load Axles (Flechas de Carga Puntual) */}
+                                        {axleInfo.map(axle => {
+                                            const svgX = 50 + 700 * (axle.x / L);
+                                            const visible = svgX >= 20 && svgX <= 780; // slightly wider than 50-750 to show approaching truck
+                                            if (!visible) return null;
+
+                                            return (
+                                                <g key={axle.name} opacity={axle.isOnBeam ? 1 : 0.35}>
+                                                    {/* Point Load Arrow */}
+                                                    <line 
+                                                        x1={svgX} y1="18" 
+                                                        x2={svgX} y2="85" 
+                                                        stroke={axle.isOnBeam ? '#ef4444' : '#64748b'} 
+                                                        strokeWidth={axle.isOnBeam ? 2.5 : 1.5} 
+                                                    />
+                                                    {/* Arrow Head */}
+                                                    <polygon points={`${svgX},86 ${svgX-4},77 ${svgX+4},77`} fill={axle.isOnBeam ? '#ef4444' : '#64748b'} />
+                                                    
+                                                    {/* Label of magnitude */}
+                                                    <rect x={svgX - 25} y="3" width="50" height="13" rx="3" fill="#0b1329" stroke={axle.isOnBeam ? '#f87171' : '#475569'} strokeWidth="0.8" />
+                                                    <text x={svgX} y="13" textAnchor="middle" fontSize="8.5" fontWeight="bold" fill={axle.isOnBeam ? '#f87171' : '#94a3b8'}>
+                                                        {axle.P} {activeUnit.force}
+                                                    </text>
+
+                                                    {/* Position annotation label */}
+                                                    <text x={svgX} y="80" textAnchor="middle" fontSize="8" fontWeight="bold" fill="#ffffff" stroke="#0b1329" strokeWidth="1.5" paintOrder="stroke fill">
+                                                        x = {axle.x.toFixed(2)}
+                                                    </text>
+                                                </g>
+                                            );
+                                        })}
+                                    </svg>
+                                </div>
+                            </div>
+
+                            {/* B. GRAPH VIEWPORTS (LÍNEAS DE INFLUENCIA Y DIAGRAMAS) */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                
+                                {/* GRAPH 1: INFLUENCE LINE */}
+                                <div className="bg-slate-900/40 backdrop-blur-sm border border-slate-800/80 rounded-2xl p-5 shadow-xl flex flex-col h-[340px]">
+                                    <div className="flex justify-between items-center border-b border-slate-800/60 pb-2 mb-3">
+                                        <h4 className="font-bold text-white text-xs tracking-wider uppercase">
+                                            {viewMode === 'momento' ? 'Línea de Influencia - Momento (Y1)' : 'Línea de Influencia - Cortante (Y2)'}
+                                        </h4>
+                                        <span className="w-2.5 h-2.5 rounded-full bg-brand-500 animate-pulse"></span>
+                                    </div>
+                                    <div className="flex-1 relative">
+                                        {viewMode === 'momento' ? (
+                                            <canvas ref={momentILCanvasRef}></canvas>
+                                        ) : (
+                                            <canvas ref={shearILCanvasRef}></canvas>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* GRAPH 2: BENDING MOMENT OR SHEAR FORCE DIAGRAM */}
+                                <div className="bg-slate-900/40 backdrop-blur-sm border border-slate-800/80 rounded-2xl p-5 shadow-xl flex flex-col h-[340px]">
+                                    <div className="flex justify-between items-center border-b border-slate-800/60 pb-2 mb-3">
+                                        <h4 className="font-bold text-white text-xs tracking-wider uppercase">
+                                            {viewMode === 'momento' ? 'Diagrama de Momentos Flectores (BMD)' : 'Diagrama de Esfuerzos Cortantes (SFD)'}
+                                        </h4>
+                                        
+                                        {viewMode === 'momento' && (
+                                            <button 
+                                                onClick={() => setInvertMomentY(!invertMomentY)}
+                                                className="text-[10px] font-bold px-2 py-0.5 rounded border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200 transition-all"
+                                                title="Las normas de ingeniería a menudo grafican el momento positivo hacia abajo"
+                                            >
+                                                {invertMomentY ? 'Invertir Y (Abajo +)' : 'Invertir Y (Arriba +)'}
+                                            </button>
+                                        )}
+                                    </div>
+                                    <div className="flex-1 relative">
+                                        {viewMode === 'momento' ? (
+                                            <canvas ref={bmdCanvasRef}></canvas>
+                                        ) : (
+                                            <canvas ref={sfdCanvasRef}></canvas>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                                {/* C. CALCULATION RESULTS DETAIL CARD */}
+                            <div className="bg-slate-900/40 backdrop-blur-sm border border-slate-800/80 rounded-2xl p-6 shadow-xl space-y-5">
+                                <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+                                    <div className="flex items-center space-x-2">
+                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-brand-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                                        </svg>
+                                        <h4 className="font-bold text-white tracking-wide">Desglose Matemático de Resultados</h4>
+                                    </div>
+                                    
+                                    <div className="text-right">
+                                        <span className="text-[10px] font-bold text-slate-500 uppercase block">Total Combinado (LL+IM)</span>
+                                        <span className="text-xl font-bold font-mono text-brand-500">
+                                            {viewMode === 'momento' 
+                                                ? `${momentCalculations.totalM.toFixed(3)} ${activeUnit.moment}`
+                                                : `${shearCalculations.totalV.toFixed(3)} ${activeUnit.shear}`
+                                            }
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {viewMode === 'momento' ? (
+                                    /* MOMENT CALCULATIONS BREAKDOWN */
+                                    <div className="space-y-5">
+                                        {/* Point Loads Calculation table */}
+                                        <div className="space-y-2">
+                                            <h5 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Tren de Carga de Diseño (Cargas Concentradas)</h5>
+                                            <div className="overflow-x-auto bg-slate-950/60 rounded-xl border border-slate-800/80">
+                                                <table className="w-full text-xs text-left border-collapse">
+                                                    <thead>
+                                                        <tr className="border-b border-slate-800 bg-slate-950 text-slate-400 font-semibold">
+                                                            <th className="p-3">Eje</th>
+                                                            <th className="p-3">Carga (P)</th>
+                                                            <th className="p-3">Posición (x)</th>
+                                                            <th className="p-3">Ordenada IL (n)</th>
+                                                            <th className="p-3 text-right">Contribución (P * n)</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-slate-800/50 font-mono text-slate-300">
+                                                        {momentCalculations.axleSteps.map((axle, idx) => (
+                                                            <tr key={idx} className={axle.isOnBeam ? '' : 'text-slate-600 bg-slate-950/20'}>
+                                                                <td className="p-3 font-sans font-medium">{axle.name}</td>
+                                                                <td className="p-3">{axle.P.toFixed(2)} {activeUnit.force}</td>
+                                                                <td className="p-3">{axle.x.toFixed(3)} {activeUnit.len}</td>
+                                                                <td className="p-3 font-semibold text-brand-500">
+                                                                    {axle.isOnBeam ? axle.n.toFixed(4) : '0.0000 (Fuera)'}
+                                                                </td>
+                                                                <td className="p-3 text-right font-bold text-white">
+                                                                    {axle.isOnBeam ? `${axle.contribution.toFixed(3)}` : '0.000'}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                        <tr className="font-sans font-bold bg-slate-900/40 text-slate-200">
+                                                            <td colSpan="4" className="p-3 text-right font-semibold">Momento Vehículo (M_vehículo) =</td>
+                                                            <td className="p-3 text-right text-brand-500 font-bold font-mono">
+                                                                {momentCalculations.M_vehiculo.toFixed(3)} {activeUnit.moment}
+                                                            </td>
+                                                        </tr>
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+
+                                        {/* Lane Load Calculation */}
+                                        <div className="bg-slate-950/30 border border-slate-800/60 rounded-xl p-4 space-y-3">
+                                            <h5 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Carril de Diseño (Carga Distribuida)</h5>
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono text-slate-300">
+                                                <div className="space-y-1 bg-slate-950/60 p-3 rounded-lg border border-slate-850">
+                                                    <span className="text-slate-500 text-[10px] uppercase font-bold block">Área de Línea de Influencia</span>
+                                                    <p className="text-white font-medium">Área = Y1 * (L - Y1) / 2</p>
+                                                    <p className="text-slate-400">Área = {Y1.toFixed(3)} * ({L.toFixed(3)} - {Y1.toFixed(3)}) / 2</p>
+                                                    <p className="text-brand-500 font-bold mt-1">Área = {momentCalculations.ilArea.toFixed(4)} {activeUnit.len}²</p>
+                                                </div>
+                                                <div className="space-y-1 bg-slate-950/60 p-3 rounded-lg border border-slate-850">
+                                                    <span className="text-slate-500 text-[10px] uppercase font-bold block">Momento de Carril (M_carril)</span>
+                                                    <p className="text-white font-medium">M_carril = Área * Carga_Distribuida</p>
+                                                    <p className="text-slate-400">M_carril = {momentCalculations.ilArea.toFixed(4)} * {activeUnit.laneW}</p>
+                                                    <p className="text-brand-500 font-bold mt-1">M_carril = {momentCalculations.M_carril.toFixed(3)} {activeUnit.moment}</p>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Resumen de Resultados en 4 Pasos */}
+                                        <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-5 space-y-4">
+                                            <h5 className="text-xs font-bold text-slate-400 uppercase tracking-widest border-b border-slate-800 pb-2 flex items-center justify-between">
+                                                <span>Resumen de Diseño (4 Pasos)</span>
+                                                <span className="text-[10px] text-brand-400 font-mono normal-case font-bold">Momento (LL+IM)</span>
+                                            </h5>
+                                            
+                                            <div className="space-y-3.5">
+                                                {/* Paso 1 */}
+                                                <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800/50 pb-2.5">
+                                                    <div className="text-xs">
+                                                        <span className="font-bold text-brand-400">1. Efecto del Tren de Cargas de Diseño (M_vehículo)</span>
+                                                        <p className="text-slate-400 font-mono mt-0.5">Sumatoria de cargas por sus ordenadas: ∑(P_i × n_i)</p>
+                                                    </div>
+                                                    <span className="text-sm font-bold font-mono text-white mt-1 md:mt-0">
+                                                        {momentCalculations.M_vehiculo.toFixed(3)} {activeUnit.moment}
+                                                    </span>
+                                                </div>
+
+                                                {/* Paso 2 */}
+                                                <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800/50 pb-2.5">
+                                                    <div className="text-xs">
+                                                        <span className="font-bold text-brand-400">2. Efecto del Carril de Diseño (M_carril)</span>
+                                                        <p className="text-slate-400 font-mono mt-0.5">Carga distribuida por el área de la línea de influencia: {activeUnit.laneW} × {momentCalculations.ilArea.toFixed(4)}</p>
+                                                    </div>
+                                                    <span className="text-sm font-bold font-mono text-white mt-1 md:mt-0">
+                                                        {momentCalculations.M_carril.toFixed(3)} {activeUnit.moment}
+                                                    </span>
+                                                </div>
+
+                                                {/* Paso 3 */}
+                                                <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800/50 pb-2.5">
+                                                    <div className="text-xs">
+                                                        <span className="font-bold text-brand-400">3. Efecto del Incremento Dinámico (M_IM)</span>
+                                                        <p className="text-slate-400 font-mono mt-0.5">Tren de cargas multiplicado por el % de IM ingresado: {momentCalculations.M_vehiculo.toFixed(3)} × {imPercent}%</p>
+                                                    </div>
+                                                    <span className="text-sm font-bold font-mono text-white mt-1 md:mt-0">
+                                                        {momentCalculations.M_im.toFixed(3)} {activeUnit.moment}
+                                                    </span>
+                                                </div>
+
+                                                {/* Paso 4 */}
+                                                <div className="flex flex-col md:flex-row md:items-center justify-between bg-brand-500/10 border border-brand-500/30 p-3.5 rounded-xl">
+                                                    <div className="text-xs">
+                                                        <span className="font-bold text-brand-300">4. Efecto Total de Diseño (M_LL + IM)</span>
+                                                        <p className="text-slate-200 font-mono mt-0.5">[Tren] + [Carril] + [IM]: {momentCalculations.M_vehiculo.toFixed(3)} + {momentCalculations.M_carril.toFixed(3)} + {momentCalculations.M_im.toFixed(3)}</p>
+                                                    </div>
+                                                    <span className="text-xl font-extrabold font-mono text-brand-400 mt-1 md:mt-0">
+                                                        {momentCalculations.totalM.toFixed(3)} {activeUnit.moment}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    /* SHEAR CALCULATIONS BREAKDOWN */
+                                    <div className="space-y-5">
+                                        {/* Point Loads Table */}
+                                        <div className="space-y-2">
+                                            <h5 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Tren de Carga de Diseño (Cargas Concentradas)</h5>
+                                            <div className="overflow-x-auto bg-slate-950/60 rounded-xl border border-slate-800/80">
+                                                <table className="w-full text-xs text-left border-collapse">
+                                                    <thead>
+                                                        <tr className="border-b border-slate-800 bg-slate-950 text-slate-400 font-semibold">
+                                                            <th className="p-3">Eje</th>
+                                                            <th className="p-3">Carga (P)</th>
+                                                            <th className="p-3">Posición (x)</th>
+                                                            <th className="p-3">Ordenada IL (n)</th>
+                                                            <th className="p-3 text-right">Contribución (P * n)</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-slate-800/50 font-mono text-slate-300">
+                                                        {shearCalculations.axleSteps.map((axle, idx) => (
+                                                            <tr key={idx} className={axle.isOnBeam ? '' : 'text-slate-600 bg-slate-950/20'}>
+                                                                <td className="p-3 font-sans font-medium">{axle.name}</td>
+                                                                <td className="p-3">{axle.P.toFixed(2)} {activeUnit.force}</td>
+                                                                <td className="p-3">{axle.x.toFixed(3)} {activeUnit.len}</td>
+                                                                <td className={`p-3 font-semibold ${axle.isOnBeam ? (axle.n >= 0 ? 'text-emerald-500' : 'text-rose-500') : 'text-slate-500'}`}>
+                                                                    {axle.isOnBeam ? axle.n.toFixed(4) : '0.0000 (Fuera)'}
+                                                                </td>
+                                                                <td className={`p-3 text-right font-bold ${axle.isOnBeam ? (axle.contribution >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-slate-500'}`}>
+                                                                    {axle.isOnBeam ? `${axle.contribution.toFixed(3)}` : '0.000'}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                        <tr className="font-sans font-bold bg-slate-900/40 text-slate-200">
+                                                            <td colSpan="4" className="p-3 text-right font-semibold">Cortante Vehículo (V_vehículo) =</td>
+                                                            <td className="p-3 text-right text-shear-500 font-bold font-mono">
+                                                                {shearCalculations.V_vehiculo.toFixed(3)} {activeUnit.shear}
+                                                            </td>
+                                                        </tr>
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+
+                                        {/* Lane Load Shear Calculations */}
+                                        <div className="bg-slate-950/30 border border-slate-800/60 rounded-xl p-4 space-y-3">
+                                            <h5 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Carril de Diseño (Área de Influencia)</h5>
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono text-slate-300">
+                                                <div className="space-y-1 bg-slate-950/60 p-3 rounded-lg border border-slate-850">
+                                                    <span className="text-slate-500 text-[10px] uppercase font-bold block">Áreas de Influencia de Cortante</span>
+                                                    <p className="text-emerald-500 font-medium">Área (+) = (L - Y2)² / 2L</p>
+                                                    <p className="text-emerald-500">Área (+) = ({L.toFixed(2)} - {Y2.toFixed(2)})² / 2 * {L.toFixed(2)} = {shearCalculations.positiveArea.toFixed(4)} {activeUnit.len}</p>
+                                                    <p className="text-rose-500 font-medium mt-1">Área (-) = -Y2² / 2L</p>
+                                                    <p className="text-rose-500">Área (-) = -{Y2.toFixed(2)}² / 2 * {L.toFixed(2)} = {shearCalculations.negativeArea.toFixed(4)} {activeUnit.len}</p>
+                                                </div>
+                                                <div className="space-y-1 bg-slate-950/60 p-3 rounded-lg border border-slate-850 flex flex-col justify-center">
+                                                    <span className="text-slate-500 text-[10px] uppercase font-bold block">Criterio de Carga de Carril</span>
+                                                    <p className="text-slate-300">
+                                                        Como V_vehículo es <span className="text-white font-bold">{shearCalculations.V_vehiculo >= 0 ? 'Positivo (≥ 0)' : 'Negativo (< 0)'}</span>, 
+                                                        cargamos la sección con el <span className="text-white font-bold">{shearCalculations.V_vehiculo >= 0 ? 'Área Positiva' : 'Área Negativa'}</span> para acumular el efecto crítico.
+                                                    </p>
+                                                    <p className="text-white mt-2 font-medium">V_carril = Área * Carga_Distribuida</p>
+                                                    <p className="text-slate-400">V_carril = {shearCalculations.ilArea.toFixed(4)} * {activeUnit.laneW}</p>
+                                                    <p className="text-shear-500 font-bold">V_carril = {shearCalculations.V_carril.toFixed(3)} {activeUnit.shear}</p>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Resumen de Resultados en 4 Pasos */}
+                                        <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-5 space-y-4">
+                                            <h5 className="text-xs font-bold text-slate-400 uppercase tracking-widest border-b border-slate-800 pb-2 flex items-center justify-between">
+                                                <span>Resumen de Diseño (4 Pasos)</span>
+                                                <span className="text-[10px] text-shear-400 font-mono normal-case font-bold">Cortante (LL+IM)</span>
+                                            </h5>
+                                            
+                                            <div className="space-y-3.5">
+                                                {/* Paso 1 */}
+                                                <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800/50 pb-2.5">
+                                                    <div className="text-xs">
+                                                        <span className="font-bold text-shear-400">1. Efecto del Tren de Cargas de Diseño (V_vehículo)</span>
+                                                        <p className="text-slate-400 font-mono mt-0.5">Sumatoria de cargas por sus ordenadas: ∑(P_i × n_i)</p>
+                                                    </div>
+                                                    <span className="text-sm font-bold font-mono text-white mt-1 md:mt-0">
+                                                        {shearCalculations.V_vehiculo.toFixed(3)} {activeUnit.shear}
+                                                    </span>
+                                                </div>
+
+                                                {/* Paso 2 */}
+                                                <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800/50 pb-2.5">
+                                                    <div className="text-xs">
+                                                        <span className="font-bold text-shear-400">2. Efecto del Carril de Diseño (V_carril)</span>
+                                                        <p className="text-slate-400 font-mono mt-0.5">Carga distribuida por el área de la línea de influencia: {activeUnit.laneW} × {shearCalculations.ilArea.toFixed(4)}</p>
+                                                    </div>
+                                                    <span className="text-sm font-bold font-mono text-white mt-1 md:mt-0">
+                                                        {shearCalculations.V_carril.toFixed(3)} {activeUnit.shear}
+                                                    </span>
+                                                </div>
+
+                                                {/* Paso 3 */}
+                                                <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800/50 pb-2.5">
+                                                    <div className="text-xs">
+                                                        <span className="font-bold text-shear-400">3. Efecto del Incremento Dinámico (V_IM)</span>
+                                                        <p className="text-slate-400 font-mono mt-0.5">Tren de cargas multiplicado por el % de IM ingresado: {shearCalculations.V_vehiculo.toFixed(3)} × {imPercent}%</p>
+                                                    </div>
+                                                    <span className="text-sm font-bold font-mono text-white mt-1 md:mt-0">
+                                                        {shearCalculations.V_im.toFixed(3)} {activeUnit.shear}
+                                                    </span>
+                                                </div>
+
+                                                {/* Paso 4 */}
+                                                <div className="flex flex-col md:flex-row md:items-center justify-between bg-shear-500/10 border border-shear-500/30 p-3.5 rounded-xl">
+                                                    <div className="text-xs">
+                                                        <span className="font-bold text-sky-300">4. Efecto Total de Diseño (V_LL + IM)</span>
+                                                        <p className="text-slate-200 font-mono mt-0.5">[Tren] + [Carril] + [IM]: {shearCalculations.V_vehiculo.toFixed(3)} + {shearCalculations.V_carril.toFixed(3)} + {shearCalculations.V_im.toFixed(3)}</p>
+                                                    </div>
+                                                    <span className="text-xl font-extrabold font-mono text-sky-400 mt-1 md:mt-0">
+                                                        {shearCalculations.totalV.toFixed(3)} {activeUnit.shear}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+
+                        </section>
+                    </main>
+
+                    {/* FOOTER */}
+                    <footer className="no-print text-center py-6 text-xs text-slate-500 border-t border-slate-800">
+                        <p>© 2026 Universidad Autónoma Gabriel René Moreno - CIV311 Hormigón Pretensado y CIV312 Puentes</p>
+                        <p className="mt-1">Santa Cruz de la Sierra, Bolivia</p>
+                    </footer>
+
+                    {/* PRINT-ONLY TECHNICAL REPORT */}
+                    <div className="print-only hidden print:block bg-white text-black p-4 space-y-6 text-sm">
+                        {/* Membrete Académico */}
+                        <div className="border-b-4 border-double border-slate-900 pb-4 flex justify-between items-center">
+                            <div className="text-left">
+                                <h1 className="text-xl font-black uppercase tracking-tight">U.A.G.R.M.</h1>
+                                <p className="text-[10px] font-semibold text-slate-700">Universidad Autónoma Gabriel René Moreno</p>
+                                <p className="text-[10px] font-semibold text-slate-700">Facultad de Ciencias Exactas y Tecnología</p>
+                            </div>
+                            <div className="text-right text-xs">
+                                <h2 className="text-sm font-bold text-slate-900 uppercase">Memoria de Cálculo Estructural</h2>
+                                <p className="text-[10px] text-slate-700 mt-1"><span className="font-bold">Materia:</span> CIV311 Hormigón Pretensado y CIV312 Puentes</p>
+                                <p className="text-[10px] text-slate-700"><span className="font-bold">Autor:</span> Vladimir Hugo Pardo Tupa</p>
+                                <p className="text-[10px] text-slate-700"><span className="font-bold">Docente:</span> Ing. MSc. Percy F. Camacho Rioja</p>
+                            </div>
+                        </div>
+
+                        {/* Título de la Memoria */}
+                        <div className="text-center py-1">
+                            <h3 className="text-base font-bold uppercase tracking-wide">
+                                Análisis de Carga Viva de Diseño HL-93 en Vigas Isoestáticas
+                            </h3>
+                            <p className="text-xs font-semibold text-slate-600 mt-0.5">
+                                Evaluación de {viewMode === 'momento' ? 'Momento Flector' : 'Fuerza Cortante'} en la Sección Y{viewMode === 'momento' ? `1 = ${Y1.toFixed(3)}` : `2 = ${Y2.toFixed(3)}`} {activeUnit.len}
+                            </p>
+                        </div>
+
+                        {/* 1. Datos de Entrada */}
+                        <div className="space-y-2 print-card">
+                            <h4 className="text-xs font-bold uppercase border-b border-slate-400 pb-0.5 text-slate-900">1. Datos de Entrada y Parámetros de Análisis</h4>
+                            <table className="w-full text-xs text-left border border-slate-300 border-collapse">
+                                <thead>
+                                    <tr className="bg-slate-100 border-b border-slate-300 font-bold">
+                                        <th className="p-2 border-r border-slate-300">Parámetro</th>
+                                        <th className="p-2 border-r border-slate-300">Detalle / Configuración</th>
+                                        <th className="p-2 text-right">Valor</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr className="border-b border-slate-300">
+                                        <td className="p-2 border-r border-slate-300 font-semibold">Sistema de Unidades</td>
+                                        <td className="p-2 border-r border-slate-300">{activeUnit.name}</td>
+                                        <td className="p-2 text-right font-mono">-</td>
+                                    </tr>
+                                    <tr className="border-b border-slate-300">
+                                        <td className="p-2 border-r border-slate-300 font-semibold">Longitud de la Viga (L)</td>
+                                        <td className="p-2 border-r border-slate-300">Luz libre entre apoyos</td>
+                                        <td className="p-2 text-right font-mono">{L.toFixed(3)} {activeUnit.len}</td>
+                                    </tr>
+                                    <tr className="border-b border-slate-300">
+                                        <td className="p-2 border-r border-slate-300 font-semibold">Carga Viva de Diseño</td>
+                                        <td className="p-2 border-r border-slate-300">{loadType === 'camion' ? 'Camión de Diseño AASHTO LRFD' : 'Tándem de Diseño AASHTO LRFD'}</td>
+                                        <td className="p-2 text-right font-mono">
+                                            {loadType === 'camion' ? `${activeUnit.truckP.join('-')} ${activeUnit.force}` : `${activeUnit.tandemP.join('-')} ${activeUnit.force}`}
+                                        </td>
+                                    </tr>
+                                    <tr className="border-b border-slate-300">
+                                        <td className="p-2 border-r border-slate-300 font-semibold">Carga del Carril de Diseño (w)</td>
+                                        <td className="p-2 border-r border-slate-300">Carga distribuida uniforme en el carril</td>
+                                        <td className="p-2 text-right font-mono">{activeUnit.laneW} {activeUnit.distLoad}</td>
+                                    </tr>
+                                    <tr className="border-b border-slate-300">
+                                        <td className="p-2 border-r border-slate-300 font-semibold">Sección Evaluada</td>
+                                        <td className="p-2 border-r border-slate-300">Coordenada desde el apoyo izquierdo (A)</td>
+                                        <td className="p-2 text-right font-mono">
+                                            {viewMode === 'momento' ? `Y1 = ${Y1.toFixed(3)}` : `Y2 = ${Y2.toFixed(3)}`} {activeUnit.len}
+                                        </td>
+                                    </tr>
+                                    <tr className="border-b border-slate-300">
+                                        <td className="p-2 border-r border-slate-300 font-semibold">Incremento por Efecto Dinámico (IM)</td>
+                                        <td className="p-2 border-r border-slate-300">Coeficiente de amplificación dinámica (aplicado a camión/tándem)</td>
+                                        <td className="p-2 text-right font-mono">{imPercent}%</td>
+                                    </tr>
+                                    <tr className="border-b border-slate-300">
+                                        <td className="p-2 border-r border-slate-300 font-semibold">Posicionamiento del Tren de Cargas</td>
+                                        <td className="p-2 border-r border-slate-300">
+                                            {posType === 'medio' ? 'Eje central/delantero posicionado en L/2' :
+                                             posType === 'barre' ? 'Posicionado según Teorema de Barré' :
+                                             posType === 'personalizado' ? 'Coordenada manual' : 'Regulado por slider'}
+                                        </td>
+                                        <td className="p-2 text-right font-mono">x1 = {axleInfo[0].x.toFixed(3)} {activeUnit.len}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {/* 2. Esquema Dinámico e Gráficas */}
+                        <div className="space-y-4 print-card page-break">
+                            <h4 className="text-xs font-bold uppercase border-b border-slate-400 pb-0.5 text-slate-900">2. Diagramas y Esquemas Gráficos (Estado Actual)</h4>
+                            
+                            <div className="border border-slate-300 rounded-xl p-4 flex flex-col items-center">
+                                <span className="text-xs font-bold text-slate-700 mb-2">Esquema Dinámico de la Viga y Cargas</span>
+                                <div className="w-full bg-slate-950 rounded-xl p-3 border border-slate-800 text-white print:bg-white print:text-black print:border-slate-300">
+                                    <svg viewBox="0 0 800 200" className="w-full h-48 select-none">
+                                        <defs>
+                                            <pattern id="distLoadPatternPrint" width="10" height="20" patternUnits="userSpaceOnUse">
+                                                <path d="M 5,0 L 5,20 M 2,15 L 5,20 L 8,15" fill="none" stroke="#10b981" strokeWidth="0.8" opacity="0.35" />
+                                            </pattern>
+                                            <pattern id="hatchPrint" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                                                <rect width="2" height="8" fill="#475569" opacity="0.4" />
+                                            </pattern>
+                                        </defs>
+
+                                        {/* Highlight Analysis Section Line Y1 or Y2 */}
+                                        {viewMode === 'momento' ? (
+                                            <g>
+                                                <line 
+                                                    x1={50 + 700 * (Y1 / L)} y1="40" 
+                                                    x2={50 + 700 * (Y1 / L)} y2="150" 
+                                                    stroke="#10b981" strokeWidth="1.5" strokeDasharray="4 4" 
+                                                />
+                                                <circle cx={50 + 700 * (Y1 / L)} cy="100" r="4.5" fill="#10b981" />
+                                                <text x={50 + 700 * (Y1 / L)} y="165" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#10b981">Sección Y1 ({Y1} {activeUnit.len})</text>
+                                            </g>
+                                        ) : (
+                                            <g>
+                                                <line 
+                                                    x1={50 + 700 * (Y2 / L)} y1="40" 
+                                                    x2={50 + 700 * (Y2 / L)} y2="150" 
+                                                    stroke="#0ea5e9" strokeWidth="1.5" strokeDasharray="4 4" 
+                                                />
+                                                <circle cx={50 + 700 * (Y2 / L)} cy="100" r="4.5" fill="#0ea5e9" />
+                                                <text x={50 + 700 * (Y2 / L)} y="165" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#0ea5e9">Sección Y2 ({Y2} {activeUnit.len})</text>
+                                            </g>
+                                        )}
+
+                                        {/* Distributed Lane Load (Carril) */}
+                                        <rect x="50" y="100" width="700" height="20" fill="url(#distLoadPatternPrint)" />
+                                        <text x="400" y="132" textAnchor="middle" fontSize="9" fill="#10b981" opacity="0.8">
+                                            Carga de Carril (Repartida) = {activeUnit.laneW} {activeUnit.distLoad}
+                                        </text>
+
+                                        {/* The Beam Body */}
+                                        <rect x="50" y="92" width="700" height="15" fill="#475569" rx="3" stroke="#64748b" strokeWidth="1" />
+
+                                        {/* Left Support (Pin / Apoyo Fijo A) */}
+                                        <g>
+                                            <polygon points="50,107 40,123 60,123" fill="#334155" stroke="#475569" strokeWidth="1.5" />
+                                            <rect x="35" y="123" width="30" height="4" fill="url(#hatchPrint)" />
+                                            <text x="30" y="112" fontSize="12" fontWeight="bold" fill="#94a3b8">A</text>
+                                        </g>
+
+                                        {/* Right Support (Roller / Apoyo Móvil B) */}
+                                        <g>
+                                            <polygon points="750,107 740,120 760,120" fill="#334155" stroke="#475569" strokeWidth="1.5" />
+                                            <circle cx="744" cy="123" r="2.5" fill="#475569" />
+                                            <circle cx="756" cy="123" r="2.5" fill="#475569" />
+                                            <line x1="735" y1="126" x2="765" y2="126" stroke="#475569" strokeWidth="1.5" />
+                                            <rect x="735" y="126" width="30" height="4" fill="url(#hatchPrint)" />
+                                            <text x="768" y="112" fontSize="12" fontWeight="bold" fill="#94a3b8">B</text>
+                                        </g>
+
+                                        {/* Load Axles */}
+                                        {axleInfo.map(axle => {
+                                            const svgX = 50 + 700 * (axle.x / L);
+                                            const visible = svgX >= 20 && svgX <= 780;
+                                            if (!visible) return null;
+
+                                            return (
+                                                <g key={axle.name} opacity={axle.isOnBeam ? 1 : 0.35}>
+                                                    <line 
+                                                        x1={svgX} y1="18" 
+                                                        x2={svgX} y2="85" 
+                                                        stroke={axle.isOnBeam ? '#ef4444' : '#64748b'} 
+                                                        strokeWidth={axle.isOnBeam ? 2.5 : 1.5} 
+                                                    />
+                                                    <polygon points={`${svgX},86 ${svgX-4},77 ${svgX+4},77`} fill={axle.isOnBeam ? '#ef4444' : '#64748b'} />
+                                                    <rect x={svgX - 25} y="3" width="50" height="13" rx="3" fill="#0b1329" stroke={axle.isOnBeam ? '#f87171' : '#475569'} strokeWidth="0.8" />
+                                                    <text x={svgX} y="13" textAnchor="middle" fontSize="8.5" fontWeight="bold" fill={axle.isOnBeam ? '#f87171' : '#94a3b8'}>
+                                                        {axle.P} {activeUnit.force}
+                                                    </text>
+                                                    <text x={svgX} y="80" textAnchor="middle" fontSize="8" fontWeight="bold" fill="#ffffff" stroke="#0b1329" strokeWidth="1.5" paintOrder="stroke fill">
+                                                        x = {axle.x.toFixed(2)}
+                                                    </text>
+                                                </g>
+                                            );
+                                        })}
+                                    </svg>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-4 mt-4">
+                                {viewMode === 'momento' ? (
+                                    <>
+                                        {printImages.momentIL && (
+                                            <div className="border border-slate-300 rounded-xl p-3 flex flex-col items-center">
+                                                <span className="text-[10px] font-bold text-slate-700 uppercase tracking-wide mb-1">Línea de Influencia (Momento Y1)</span>
+                                                <img src={printImages.momentIL} className="w-full h-44 object-contain" />
+                                            </div>
+                                        )}
+                                        {printImages.bmd && (
+                                            <div className="border border-slate-300 rounded-xl p-3 flex flex-col items-center">
+                                                <span className="text-[10px] font-bold text-slate-700 uppercase tracking-wide mb-1">Diagrama de Momento Flector (BMD)</span>
+                                                <img src={printImages.bmd} className="w-full h-44 object-contain" />
+                                            </div>
+                                        )}
+                                    </>
+                                ) : (
+                                    <>
+                                        {printImages.shearIL && (
+                                            <div className="border border-slate-300 rounded-xl p-3 flex flex-col items-center">
+                                                <span className="text-[10px] font-bold text-slate-700 uppercase tracking-wide mb-1">Línea de Influencia (Cortante Y2)</span>
+                                                <img src={printImages.shearIL} className="w-full h-44 object-contain" />
+                                            </div>
+                                        )}
+                                        {printImages.sfd && (
+                                            <div className="border border-slate-300 rounded-xl p-3 flex flex-col items-center">
+                                                <span className="text-[10px] font-bold text-slate-700 uppercase tracking-wide mb-1">Diagrama de Fuerza Cortante (SFD)</span>
+                                                <img src={printImages.sfd} className="w-full h-44 object-contain" />
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* 3. Desglose Matemático */}
+                        <div className="space-y-4 print-card page-break">
+                            <h4 className="text-xs font-bold uppercase border-b border-slate-400 pb-0.5 text-slate-900">3. Memoria de Cálculo y Aplicación de Ecuaciones</h4>
+                            
+                            {viewMode === 'momento' ? (
+                                <div className="space-y-3">
+                                    <p className="text-[11px] text-slate-800 text-justify">
+                                        La línea de influencia (IL) representa la variación del momento flector en la sección $Y_1 = {Y1.toFixed(3)}$ {activeUnit.len} cuando una carga unitaria se desplaza a lo largo de la viga de longitud $L = {L.toFixed(3)}$ {activeUnit.len}. 
+                                        Las ecuaciones gobernantes para las ordenadas de influencia $\eta(x)$ en función de la coordenada $x$ son:
+                                    </p>
+                                    <div className="bg-slate-50 border border-slate-300 p-2.5 rounded font-mono text-[10px] space-y-1">
+                                        <p className="font-bold text-slate-900">Ecuaciones de Línea de Influencia para Y1 = {Y1.toFixed(3)}:</p>
+                                        <p>{`Para $x \\le Y_1$: \u00a0 \u00a0 \\eta(x) = \\frac{x \\times (L - Y_1)}{L} = \\frac{x \\times (${L.toFixed(3)} - ${Y1.toFixed(3)})}{${L.toFixed(3)}} = ${((L - Y1)/L).toFixed(4)} \\times x$`}</p>
+                                        <p>{`Para $x > Y_1$: \u00a0 \u00a0 \\eta(x) = \\frac{Y_1 \\times (L - x)}{L} = \\frac{${Y1.toFixed(3)} \\times (${L.toFixed(3)} - x)}{${L.toFixed(3)}} = ${Y1.toFixed(3)} \\times (1 - \\frac{x}{${L.toFixed(3)}})$`}</p>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <span className="text-xs font-bold text-slate-900 block">A. Cálculo del Efecto del Tren de Cargas (Concentradas)</span>
+                                        <table className="w-full text-xs text-left border border-slate-300 border-collapse">
+                                            <thead>
+                                                <tr className="bg-slate-100 border-b border-slate-300 font-bold">
+                                                    <th className="p-2 border-r border-slate-300">Eje</th>
+                                                    <th className="p-2 border-r border-slate-300">Carga P ({activeUnit.force})</th>
+                                                    <th className="p-2 border-r border-slate-300">Posición x ({activeUnit.len})</th>
+                                                    <th className="p-2 border-r border-slate-300">Ordenada η(x)</th>
+                                                    <th className="p-2 text-right">Contribución P * η ({activeUnit.moment})</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {momentCalculations.axleSteps.map((axle, idx) => (
+                                                    <tr key={idx} className="border-b border-slate-200 font-mono">
+                                                        <td className="p-2 border-r border-slate-300 font-sans">{axle.name}</td>
+                                                        <td className="p-2 border-r border-slate-300">{axle.P.toFixed(2)}</td>
+                                                        <td className="p-2 border-r border-slate-300">{axle.x.toFixed(3)}</td>
+                                                        <td className="p-2 border-r border-slate-300 font-bold">{axle.isOnBeam ? axle.n.toFixed(4) : '0.0000 (Fuera)'}</td>
+                                                        <td className="p-2 text-right font-bold">{axle.isOnBeam ? axle.contribution.toFixed(3) : '0.000'}</td>
+                                                    </tr>
+                                                ))}
+                                                <tr className="bg-slate-50 font-bold border-t border-slate-400 text-slate-900">
+                                                    <td colSpan="4" className="p-2 text-right">Suma de Efecto Tren (M_vehículo) =</td>
+                                                    <td className="p-2 text-right font-mono text-brand-600">{momentCalculations.M_vehiculo.toFixed(3)}</td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <span className="text-xs font-bold text-slate-900 block">B. Cálculo del Efecto del Carril de Diseño (Distribuida)</span>
+                                        <div className="bg-slate-50 border border-slate-300 p-3 rounded space-y-1.5 text-xs text-slate-800">
+                                            <p><span className="font-bold">Área de la Línea de Influencia (A):</span></p>
+                                            <p className="font-mono ml-4">{`A = \\frac{Y_1 \\times (L - Y_1)}{2} = \\frac{${Y1.toFixed(3)} \\times (${L.toFixed(3)} - ${Y1.toFixed(3)})}{2} = ${momentCalculations.ilArea.toFixed(4)} ${activeUnit.len}²`}</p>
+                                            <p><span className="font-bold">Momento inducido por Carril de Diseño (M_carril):</span></p>
+                                            <p className="font-mono ml-4">{`M_carril = A \\times w = ${momentCalculations.ilArea.toFixed(4)} \\times ${activeUnit.laneW} = ${momentCalculations.M_carril.toFixed(3)} ${activeUnit.moment}`}</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="space-y-3">
+                                    <p className="text-[11px] text-slate-800 text-justify">
+                                        La línea de influencia (IL) representa la variación del esfuerzo cortante en la sección $Y_2 = {Y2.toFixed(3)}$ {activeUnit.len} cuando una carga unitaria se desplaza a lo largo de la viga de longitud $L = {L.toFixed(3)}$ {activeUnit.len}.
+                                        Las ecuaciones gobernantes para las ordenadas de influencia $\eta(x)$ en función de la coordenada $x$ son:
+                                    </p>
+                                    <div className="bg-slate-50 border border-slate-300 p-2.5 rounded font-mono text-[10px] space-y-1">
+                                        <p className="font-bold text-slate-900">Ecuaciones de Línea de Influencia para Y2 = {Y2.toFixed(3)}:</p>
+                                        <p>{`Para $x < Y_2$: \u00a0 \u00a0 \\eta(x) = -\\frac{x}{L} = -\\frac{x}{${L.toFixed(3)}}$`}</p>
+                                        <p>{`Para $x \\ge Y_2$: \u00a0 \u00a0 \\eta(x) = 1 - \\frac{x}{L} = 1 - \\frac{x}{${L.toFixed(3)}}$`}</p>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <span className="text-xs font-bold text-slate-900 block">A. Cálculo del Efecto del Tren de Cargas (Concentradas)</span>
+                                        <table className="w-full text-xs text-left border border-slate-300 border-collapse">
+                                            <thead>
+                                                <tr className="bg-slate-100 border-b border-slate-300 font-bold">
+                                                    <th className="p-2 border-r border-slate-300">Eje</th>
+                                                    <th className="p-2 border-r border-slate-300">Carga P ({activeUnit.force})</th>
+                                                    <th className="p-2 border-r border-slate-300">Posición x ({activeUnit.len})</th>
+                                                    <th className="p-2 border-r border-slate-300">Ordenada η(x)</th>
+                                                    <th className="p-2 text-right">Contribución P * η ({activeUnit.shear})</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {shearCalculations.axleSteps.map((axle, idx) => (
+                                                    <tr key={idx} className="border-b border-slate-200 font-mono">
+                                                        <td className="p-2 border-r border-slate-300 font-sans">{axle.name}</td>
+                                                        <td className="p-2 border-r border-slate-300">{axle.P.toFixed(2)}</td>
+                                                        <td className="p-2 border-r border-slate-300">{axle.x.toFixed(3)}</td>
+                                                        <td className="p-2 border-r border-slate-300 font-bold">{axle.isOnBeam ? axle.n.toFixed(4) : '0.0000 (Fuera)'}</td>
+                                                        <td className="p-2 text-right font-bold">{axle.isOnBeam ? axle.contribution.toFixed(3) : '0.000'}</td>
+                                                    </tr>
+                                                ))}
+                                                <tr className="bg-slate-50 font-bold border-t border-slate-400 text-slate-900">
+                                                    <td colSpan="4" className="p-2 text-right">Suma de Efecto Tren (V_vehículo) =</td>
+                                                    <td className="p-2 text-right font-mono text-shear-600">{shearCalculations.V_vehiculo.toFixed(3)}</td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <span className="text-xs font-bold text-slate-900 block">B. Cálculo del Efecto del Carril de Diseño (Áreas de Influencia)</span>
+                                        <div className="bg-slate-50 border border-slate-300 p-3 rounded space-y-1.5 text-xs text-slate-800">
+                                            <p><span className="font-bold">Áreas del Diagrama de Influencia:</span></p>
+                                            <p className="font-mono ml-4">{`A_{\\text{positiva}} = \\frac{(L - Y_2)^2}{2L} = \\frac{(${L.toFixed(3)} - ${Y2.toFixed(3)})^2}{2 \\times ${L.toFixed(3)}} = ${shearCalculations.positiveArea.toFixed(4)} ${activeUnit.len}`}</p>
+                                            <p className="font-mono ml-4">{`A_{\\text{negativa}} = -\\frac{Y_2^2}{2L} = -\\frac{${Y2.toFixed(3)}^2}{2 \\times ${L.toFixed(3)}} = ${shearCalculations.negativeArea.toFixed(4)} ${activeUnit.len}`}</p>
+                                            <p className="text-[11px] text-justify mt-1">
+                                                Criterio Crítico: Como el efecto neto del vehículo es <strong>{shearCalculations.V_vehiculo >= 0 ? 'Positivo' : 'Negativo'}</strong>, se carga únicamente la región homóloga del carril para inducir la peor combinación de diseño.
+                                            </p>
+                                            <p className="font-mono ml-4">{`V_carril = A_{\\text{crítica}} \\times w = ${shearCalculations.ilArea.toFixed(4)} \\times ${activeUnit.laneW} = ${shearCalculations.V_carril.toFixed(3)} ${activeUnit.shear}`}</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* 4. Tabla de Resultados en 4 Pasos */}
+                        <div className="space-y-4 print-card page-break">
+                            <h4 className="text-xs font-bold uppercase border-b border-slate-400 pb-0.5 text-slate-900">4. Combinación de Diseño en 4 Pasos (AASHTO LRFD)</h4>
+                            <table className="w-full text-xs text-left border border-slate-300 border-collapse">
+                                <thead>
+                                    <tr className="bg-slate-100 border-b border-slate-300 font-bold">
+                                        <th className="p-2 border-r border-slate-300">Paso</th>
+                                        <th className="p-2 border-r border-slate-300">Efecto / Componente Evaluado</th>
+                                        <th className="p-2 border-r border-slate-300">Metodología / Expresión</th>
+                                        <th className="p-2 text-right">Valor Parcial</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr className="border-b border-slate-300 font-mono">
+                                        <td className="p-2 border-r border-slate-300 font-sans font-bold">1</td>
+                                        <td className="p-2 border-r border-slate-300 font-sans">Efecto del Tren de Cargas de Diseño</td>
+                                        <td className="p-2 border-r border-slate-300 font-sans">∑(P_i * η_i) (Camión o Tándem)</td>
+                                        <td className="p-2 text-right font-bold">
+                                            {viewMode === 'momento' ? momentCalculations.M_vehiculo.toFixed(3) : shearCalculations.V_vehiculo.toFixed(3)} {viewMode === 'momento' ? activeUnit.moment : activeUnit.shear}
+                                        </td>
+                                    </tr>
+                                    <tr className="border-b border-slate-300 font-mono">
+                                        <td className="p-2 border-r border-slate-300 font-sans font-bold">2</td>
+                                        <td className="p-2 border-r border-slate-300 font-sans">Efecto del Carril de Diseño (Distribuida)</td>
+                                        <td className="p-2 border-r border-slate-300 font-sans">Área de Línea de Influencia * w</td>
+                                        <td className="p-2 text-right font-bold">
+                                            {viewMode === 'momento' ? momentCalculations.M_carril.toFixed(3) : shearCalculations.V_carril.toFixed(3)} {viewMode === 'momento' ? activeUnit.moment : activeUnit.shear}
+                                        </td>
+                                    </tr>
+                                    <tr className="border-b border-slate-300 font-mono">
+                                        <td className="p-2 border-r border-slate-300 font-sans font-bold">3</td>
+                                        <td className="p-2 border-r border-slate-300 font-sans">Efecto del Incremento Dinámico (IM)</td>
+                                        <td className="p-2 border-r border-slate-300 font-sans">Efecto del Tren de Cargas (Paso 1) * {imPercent}%</td>
+                                        <td className="p-2 text-right font-bold">
+                                            {viewMode === 'momento' ? momentCalculations.M_im.toFixed(3) : shearCalculations.V_im.toFixed(3)} {viewMode === 'momento' ? activeUnit.moment : activeUnit.shear}
+                                        </td>
+                                    </tr>
+                                    <tr className="bg-slate-100 font-mono text-slate-900 border-t border-slate-400 font-bold">
+                                        <td className="p-2 border-r border-slate-300 font-sans font-extrabold text-brand-700">4</td>
+                                        <td className="p-2 border-r border-slate-300 font-sans font-extrabold">Efecto Total de Diseño (LL + IM)</td>
+                                        <td className="p-2 border-r border-slate-300 font-sans font-extrabold">[Paso 1] + [Paso 2] + [Paso 3]</td>
+                                        <td className="p-2 text-right font-extrabold text-brand-700 text-sm">
+                                            {viewMode === 'momento' ? momentCalculations.totalM.toFixed(3) : shearCalculations.totalV.toFixed(3)} {viewMode === 'momento' ? activeUnit.moment : activeUnit.shear}
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {/* Bloque de Firmas */}
+                        <div className="pt-16 flex justify-between items-center text-xs">
+                            <div className="text-center w-52 border-t border-slate-400 pt-1.5">
+                                <p className="font-bold text-slate-800">Vladimir Hugo Pardo Tupa</p>
+                                <p className="text-[10px] text-slate-500 font-medium">Estudiante / Autor</p>
+                            </div>
+                            <div className="text-center w-52 border-t border-slate-400 pt-1.5">
+                                <p className="font-bold text-slate-800">Ing. MSc. Percy F. Camacho Rioja</p>
+                                <p className="text-[10px] text-slate-500 font-medium">Docente de la Materia</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // Render React Application
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
